@@ -1,0 +1,114 @@
+# Passes, turnovers, shots and rebounds
+
+Sections 2 and 3 of [stats_roadmap.md](stats_roadmap.md). The events come from the order of ball holders ([ball_possession.md](ball_possession.md)) and the ball's position relative to the hoop:
+- `events/pass_detector.py`: passes and turnovers, and the cleaned holder stretches that everything else uses
+- `events/shot_detector.py`: shots, makes, 2 or 3 points, and rebounds
+- `drawers/events_drawer.py`: the overlays
+
+## Ball tracking first
+
+Events can only be as good as the ball track, so the ball tracker was rebuilt (`tracking/ball_tracker.py`):
+- **Several candidates per frame.** All ball boxes at confidence ≥ 0.1 are kept, up to 5 per frame, instead of the single most confident one. In video_2 the most confident box was often an orange bottle, and once the bottle was filtered out, nothing was left.
+- **Static objects removed, with camera motion compensated.** A candidate is static if something sits at the same spot in at least 15 of the 21 frames around it, after mapping between frames with the court homographies (`inv(H_f) @ H_g`). This holds for any still point, on the floor or not, because the broadcast camera pans and zooms from a fixed position. It removes the bottle, a ball lying out of bounds, and fixed spots in the crowd. A ball held by a player standing still is kept, because it's inside their box.
+- **Best path through the candidates (Viterbi).** Each frame is one candidate or "no ball". The path score adds up:
+  - `log(conf / 0.25)` per frame, so weak candidates cost
+  - +0.5 near a player's box
+  - +0.7 per step where the ball moved at most 80 px per frame, while a bigger jump is impossible. A step may skip up to 3 frames without a detection (−0.1 per skipped frame), so the path follows the real ball through brief misses instead of switching to a weak look-alike detected in every frame (video_2: a spot at a player's hip while the real ball flew to #12).
+  - −0.5 for each step into or out of "no ball"
+
+  So a run of weak but consistent detections can beat a strong one-off.
+
+| Clip | Frames with a ball, before → after |
+|---|---|
+| video_1 | 66 → 80 of 117 |
+| video_2 | 78 → 147 of 174 |
+| video_3 | 160 → 188 of 243 |
+| video_4 (0–10 s) | 227 → 247 of 300 |
+
+Checked on contact sheets: the new frames are mostly the real ball (dribbles, in hands, at the rim). In video_2, a few frames now pick a spot in the crowd while the real ball is undetected. These don't create holders, because a holder must be close to the ball.
+
+## Possession, cleaned
+
+**Who holds the ball** (`ball_possession/ball_possession_detector.py`):
+- **Distance:** measured to each player's *reach*, a vertical line down the middle of the box from just above the head (10% of the box height) to the hips (60%). An earlier single "hands point" at 45% gave white #12's overhead pass in video_2 to the shorter defender in front of him.
+- **Ambiguity:** when two players are about equally close (within 0.1 box heights), the ball stays with the team that last had it. A defender pressed against the ball handler doesn't take it.
+
+**Cleaning the holder stretches,** before anything else uses them. This affects the possession bar, team possession, time on the ball and all events.
+- **Quick touches are added** (`find_touches`). Where nobody holds the ball and its path turns by more than 90° and reverses sideways, within reach of a player's upper body, that player touched it. This catches a catch-and-pass too quick for a holder (video_2: white #12 had the ball for 0.1 s).
+  - The tops of lobs and dribbles only reverse vertically, so they don't count. Without the sideways rule, video_2 had 22 "touches".
+  - Floor bounces are below the reach line, and turns near the hoop are left to shot detection.
+- **Possessions with the ball mostly unseen are dropped:** the median ball confidence over the stretch must be at least 0.2, counting undetected frames as 0. Real holds have 0.25–0.88. A chain of weak look-alikes on a player has 0.00–0.12 (video_3: a ball-like spot on red #2 while the real ball was lost in a scramble).
+- **Fly-bys are dropped:** the other team "holding" the ball for under 0.6 s between two holders of one team is the ball flying past. In video_2 a kick-out pass flew past two navy defenders.
+- **Defender contact is dropped:** if the same player holds the ball before and after, an opponent "holding" it for up to 1 s in between is a defender in contact (video_4: red P5 for 0.7 s in the middle of white #21's dribble).
+- **A shot rising past a teammate's box:** a short stretch that starts the very frame the previous one ends, right before a shot attempt, is the shot in flight (video_4: #21's shot passed white #9). The shooter is the previous holder.
+- **Team from the player identity,** not the jersey in the frame.
+
+**No ball-speed check.** Stretches start and end at the possession smoothing's boundaries, which are accurate to a few frames, so a real short pass often has no gap at all. A 30 m/s limit removed real passes in video_3 (P6 to red #12 over 8.4 m, and two more), so it was dropped. The fly-by and shot rules cover what it was for.
+
+## Shots, makes and rebounds
+
+- **Shot attempt:** the ball (a real detection) comes near a hoop box: within half a box width either side, from 1.5 box heights above it to half a box height below. Frames within 0.5 s form one attempt, and attempts with no new holder in between merge (a layup can come near the hoop twice). Hoops are found by the detector's `Hoop` class, at high confidence in 67 of 73 sampled frames.
+- **Shooter:** the last holder before the attempt.
+- **Make:** within the attempt, the ball is seen above the rim and later below it, inside the rim's width.
+- **Who inbounds after a make:** the other team. If the shooter's own team has the ball next (within 8 s), the shooter is wrong: in a crowded drive the ball sat in a defender's box. The make goes to the last holder from the other team, and the defenders' touches since then aren't possessions (video_4 at 55–57 s: red defenders "held" white #21's layup, which first read as a steal, a pass and a red basket).
+- **2 or 3 points:** the shooter's court position when last holding the ball, against the three-point line (NBA geometry; see [video_4_test.md](video_4_test.md)).
+- **Rebound:** after a shot that isn't a make, the first holder within 3 s; offensive for the shooter's team, defensive for the other.
+
+## Passes and turnovers
+
+For each change of holder in the cleaned stretches:
+
+| Rule | Why |
+|---|---|
+| No shot attempt in between | Then it's a rebound or an inbound, not a pass or turnover. This is what separates a missed shot and a defensive rebound from a turnover. |
+| At most 1.5 s with nobody holding the ball | Longer gaps are loose balls or out of bounds. |
+| Not the same player | Two tracks can sit on one player for a while (video_3: two boxes on Harden). If the passer's box at the release and the receiver's at the catch overlap at IoU ≥ 0.3, it's one person. The nearest frame with each box is used, because duplicate boxes often take turns. |
+| A teammate at least 1 m away: a **pass** | Closer is the holder detection switching in a scramble. |
+| An opponent who keeps the ball at least 1 s: a **turnover** and a **steal** | A real steal keeps the ball; otherwise it's flicker between a ball handler and a defender in contact. |
+
+## Overlays
+
+- **Pass arc:** a curved arrow from passer to receiver in the team colour. It draws itself while the ball is in the air, ends with "PASS 6.9 m", and fades. It follows the players as the camera pans.
+- **Shot arc:** from the shooter to the hoop, labelled "2PT SHOT" or "3PT SHOT". On a make, a green "+2" or "+3" rises out of an expanding ring at the rim.
+- **Bursts:** gold "STEAL" rings on the player who took the ball; "REBOUND" or "OFF REBOUND" rings on the rebounder.
+- **Minimap:** passes as arrows between court positions, shots as arrows to the basket (green when made).
+- **Panel** under the possession bar, with each team in its colour:
+  - passes and turnovers
+  - field goals made/attempted, points and rebounds
+  - the latest event ("PASS #8 > #18 6.9 m", "2PT SCORE #21 +2", "STEAL #8 from #2")
+
+## Stats
+
+Per player and per team, in the console table, the stats CSV and the team summary:
+- passes, passes received, pass distance
+- turnovers, steals
+- shots, makes, points, three-point attempts and makes
+- offensive and defensive rebounds
+
+## Results
+
+Checked by eye, frame by frame, around every event and every change of holder:
+
+| Clip | Events | What happens in the video |
+|---|---|---|
+| video_1 | #8's layup at 3.0 s | Fast break by #8; white #77 contests at the rim, which doesn't split the shot or count as a rebound. The clip ends before the ball can be seen going in. |
+| video_2 | Passes #2 → #1 (6.7 m), #1 → #23 (4.3 m), #23 → #12 (7.8 m), #12 → #23 (7.6 m), then #23's shot at 5.2 s | White moves the ball around the perimeter: a kick-out from #2's drive, #1 to #23 over #12's head, then #23 to #12, who catches it overhead and passes straight back within 0.1 s. "#1" is white #11, whose number reads as "1" ([player_identity.md](player_identity.md)). |
+| video_3 | Pass P6 → #12 (8.4 m), turnover by red #12 stolen by white P8 (2.0 s), pass P8 → #8, then #8 → #18 and #18 → P8 | Harden (P6) drives and passes to #12 at the top of the lane. White P8 strips #12, the ball comes loose in a scramble, and white #8 collects it at 3.7 s; the shot clock resets. Sacramento then moves the ball: #8 → #18 → P8. "P8 → #8" is really P8 knocking the ball loose and #8 collecting it. |
+| video_4 (0–10 s) | #21's 2-point shot, made; pass #3 → #22 | The scoreboard goes to 0–2. |
+| video_4 (51.2–61.1 s) | #21's 2-point shot, made | Texas: #21 brings the ball up, drives into a crowd and scores (7 → 9). Red #12 grabs the ball under the net and P1 inbounds. |
+
+**Fixed in this round:**
+- **video_2's missing passes #23 → #12 and #12 → #23** were lost to a false ball at #7's hip, an overhead hold given to the wrong player, and a catch too quick for a holder.
+- **video_3** had a false Houston possession on the wing (a ball-like spot on red #2) that made two turnovers and a pass. It also had a "pass" between two tracks on Harden, and missed P6 → #12 and the steal by P8.
+
+## Limitations
+
+- **Short clips:** 34 s in all, so few events: 1 make, 3 attempts, 10 passes, 1 turnover.
+- **Loose balls:** a ball knocked loose and collected by a teammate of the player who knocked it counts as a pass between them (video_3: P8 to #8).
+- **The end of video_3 is unresolved:** the shot clock resets at about 7.9 s, so Houston probably got the ball, but it isn't detected clearly enough to count.
+- **Makes need the ball seen above and then through the rim.** A make with the ball undetected at the rim counts as "missed or not seen going in". No rebound is counted until someone holds the ball within 3 s.
+- **After a made basket,** team possession changes only when the other team first touches the ball (the inbound), not at the make.
+- **Out-of-bounds passes** aren't detected. The ball's court position can't be measured while it's in the air, and a pass that goes out without a catch leaves no holder change to detect.
+- **Unnumbered players:** events by unnumbered players count for that piece of a player (P labels); see [player_identity.md](player_identity.md).
+- **Crowd look-alikes:** while the real ball is undetected, the ball marker can sit on a spot in the crowd for a moment. Possession isn't affected.
+- **Not yet built:** assists (a pass shortly before the receiver's made shot) and a shot chart.

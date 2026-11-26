@@ -1,0 +1,386 @@
+"""
+Stable player identities from jersey colors and numbers (section 4 of docs/stats_roadmap.md).
+
+A track ID isn't a person: the tracker swaps IDs when players cross, and a player who leaves the
+frame comes back under a new ID. This module:
+1. reads jersey numbers and assigns each reading to the track whose torso it sits on
+2. splits tracks where the jersey team changes or the confident readings change number (ID swaps)
+3. labels each piece with its team and number
+4. merges pieces with the same team and number into one player, if they never overlap in time
+5. re-keys the tracks by player
+
+See docs/player_identity.md.
+"""
+from collections import Counter, defaultdict
+
+import cv2
+import numpy as np
+
+from utils import read_stub, save_stub
+
+
+def read_jersey_numbers(video_frames, player_tracks, number_boxes, reader, pad=0.1, torso=(0.05, 0.6),
+                        read_from_stub=False, stub_path=None):
+    """
+    Read every detected number and give it to the player whose torso it sits on.
+
+    A number box belongs to a track if its center is inside the track's box, between torso[0] and
+    torso[1] of the box height from the top. Boxes that fit no track, or more than one (players
+    overlapping), are skipped: there are plenty of readings, so it's better to skip a doubtful one.
+
+    Returns a list with one dict per frame: track_id -> (number text, confidence, crop color).
+    The crop color (median Lab of the number crop) is the jersey around the number: a much surer
+    sign of the team than the torso patch, which for a player seen side-on is often background.
+
+    The readings depend on the tracks, so the stub is only valid with the same tracks stub.
+    """
+    readings = read_stub(read_from_stub, stub_path)
+    if readings is not None and len(readings) == len(player_tracks):
+        return readings
+    crops, owners = [], []
+    for frame_num, (boxes, players) in enumerate(zip(number_boxes, player_tracks)):
+        frame = video_frames[frame_num]
+        H, W = frame.shape[:2]
+        for x1, y1, x2, y2, _ in boxes:
+            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+            owner = [tid for tid, p in players.items()
+                     if p["bbox"][0] <= cx <= p["bbox"][2]
+                     and p["bbox"][1] + torso[0] * (p["bbox"][3] - p["bbox"][1]) <= cy
+                     <= p["bbox"][1] + torso[1] * (p["bbox"][3] - p["bbox"][1])]
+            if len(owner) != 1:
+                continue
+            # A little margin around the box reads better than a tight crop (more confident readings,
+            # same accuracy): the training crops show some shirt around the digits
+            px, py = pad * (x2 - x1), pad * (y2 - y1)
+            a, b = int(max(0, x1 - px)), int(max(0, y1 - py))
+            c, d = int(min(W, x2 + px)), int(min(H, y2 + py))
+            if c - a < 2 or d - b < 2:
+                continue
+            crops.append(frame[b:d, a:c])
+            owners.append((frame_num, owner[0]))
+
+    readings = [{} for _ in player_tracks]
+    for (frame_num, tid), crop, (text, conf) in zip(owners, crops, reader.read(crops)):
+        # Two boxes on one player (a number on the front and the shorts, say): keep the surer one
+        if conf > readings[frame_num].get(tid, ("", -1.0))[1]:
+            color = np.median(cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0).astype(np.float32)
+            readings[frame_num][tid] = (text, conf, color)
+    save_stub(stub_path, readings)
+    return readings
+
+
+def _runs(labels):
+    """[(label, start, end)] for runs of equal labels; end is exclusive."""
+    runs = []
+    for i, label in enumerate(labels):
+        if runs and runs[-1][0] == label:
+            runs[-1][2] = i + 1
+        else:
+            runs.append([label, i, i + 1])
+    return runs
+
+
+def _merge_runs(runs):
+    """Join neighboring runs with the same label."""
+    merged = [runs[0]]
+    for r in runs[1:]:
+        if r[0] == merged[-1][0]:
+            merged[-1][2] = r[2]
+        else:
+            merged.append(r)
+    return merged
+
+
+def _best_number(counts, min_direct=1):
+    """
+    (number, support) best supported by reading counts {text: n}.
+
+    A one-digit reading that is one of the digits of a two-digit reading is usually a partial
+    view: a player seen side-on shows only one digit of #77, and it is read, correctly, as "7".
+    So one-digit readings also support a two-digit number containing that digit, as long as the
+    two-digit number was read directly at least min_direct times. Ties go to the two-digit number.
+    """
+    best, best_support = None, 0
+    for text, n in counts.items():
+        support = n
+        if len(text) == 2:
+            if n < min_direct:
+                continue
+            support += sum(counts.get(d, 0) for d in set(text))
+        if support > best_support or (support == best_support and best is not None and len(text) > len(best)):
+            best, best_support = text, support
+    return best, best_support
+
+
+def _segment_numbers(reads, penalty):
+    """
+    Split a time-ordered list of confident readings [(frame, text)] into stretches with one number
+    each. Each stretch costs `penalty` plus one per reading that disagrees with its number, and the
+    split with the lowest total cost wins, so a few stray misreadings never split a track but a
+    sustained change of number does. A partial view ("7" on #77) agrees with the two-digit number.
+
+    Returns [(text, first index, last index)] over `reads`.
+    """
+    n = len(reads)
+    best = [0.0] + [np.inf] * n            # best[j]: cost of segmenting reads[:j]
+    choice = [None] * (n + 1)
+    for j in range(1, n + 1):
+        counts = Counter()
+        for i in range(j - 1, -1, -1):     # last segment is reads[i:j]
+            counts[reads[i][1]] += 1
+            text, agree = _best_number(counts)
+            cost = best[i] + penalty + (j - i - agree)
+            if cost < best[j]:
+                best[j], choice[j] = cost, (i, text)
+    segments, j = [], n
+    while j > 0:
+        i, text = choice[j]
+        segments.append((text, i, j - 1))
+        j = i
+    return segments[::-1]
+
+
+class PlayerIdentifier:
+    def __init__(self, fps, min_conf=0.7, team_window_s=0.5, min_team_run_s=0.5, max_occlusion_s=1.0,
+                 crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2):
+        self.min_conf = min_conf                                  # readings below this are ignored
+        self.team_window = max(1, int(round(team_window_s * fps))) | 1   # odd, centered
+        self.min_team_run = max(1, int(round(min_team_run_s * fps)))
+        self.max_occlusion = int(round(max_occlusion_s * fps))
+        self.crop_weight = crop_weight
+        self.min_team_purity = min_team_purity
+        self.min_swap_crops = min_swap_crops
+        self.split_penalty = split_penalty
+        self.min_number_reads = min_number_reads
+        self.min_number_share = min_number_share
+        self.max_overlap_frames = max_overlap_frames
+
+    # --- 1. per-frame team of each track --------------------------------------------------------
+
+    def _track_teams(self, torso, crop, numbers=None):
+        """
+        Team per frame for one track, changing only where the track really moves to another
+        player. numbers[i] is the confident jersey number read in the track's i-th frame (or None).
+        torso[i] and crop[i] are the team from the torso patch and from the number crop in
+        the track's i-th frame (None when unavailable).
+
+        1. Each frame votes with its number-crop team if it has one, else its torso team, and the
+           votes are smoothed with a centered majority over team_window.
+        2. Each resulting run is relabeled by a vote over its frames in which number crops count
+           crop_weight times: a torso patch picks up the background behind a player seen side-on
+           (dark suits by the sideline look like a navy jersey), a number crop never does.
+        3. Doubtful runs are absorbed by their longer neighbor, shortest first, relabeling after
+           each step:
+           - runs shorter than min_team_run
+           - runs shorter than max_occlusion between two runs of the same team: another player
+             passing in front, not a swap
+           - runs whose weighted votes agree with their team less than min_team_purity of the
+             time: an opponent overlapping the torso patch for a while, without a single number
+             crop to back the change (a real swap is usually 85-100% one color)
+           Neither of the last two applies to a run whose confident readings show a different
+           number from the runs on both sides (at least min_swap_crops of them): then the box
+           really was on another player. In video_4 a red #5's track sat on white #9 for 0.8 s,
+           and absorbing that stretch made a "red #9". Number-crop colors alone aren't enough:
+           an opponent overlapping a number crop can tint it.
+        """
+        raw = [c if c is not None else t for t, c in zip(torso, crop)]
+        half = self.team_window // 2
+        smooth = []
+        for i in range(len(raw)):
+            votes = Counter(t for t in raw[max(0, i - half):i + half + 1] if t is not None)
+            smooth.append(votes.most_common(1)[0][0] if votes else None)
+        # Frames with no usable color take the team of the closest frame that has one
+        known = [i for i, t in enumerate(smooth) if t is not None]
+        if not known:
+            return [None] * len(raw)
+        smooth = [smooth[min(known, key=lambda k: abs(k - i))] if t is None else t for i, t in enumerate(smooth)]
+
+        def votes(run):
+            counts = Counter()
+            for i in range(run[1], run[2]):
+                if crop[i] is not None:
+                    counts[crop[i]] += self.crop_weight
+                elif torso[i] is not None:
+                    counts[torso[i]] += 1
+            return counts
+
+        def relabel(runs):
+            for run in runs:
+                counts = votes(run)
+                if counts:
+                    run[0] = counts.most_common(1)[0][0]
+            return _merge_runs(runs)
+
+        numbers = numbers or [None] * len(raw)
+
+        def main_number(values):
+            counts = Counter(n for n in values if n is not None)
+            return counts.most_common(1)[0] if counts else (None, 0)
+
+        def other_player(runs, k):
+            """
+            Run k reads its own number, unlike its neighbors next to it: a different player, not an
+            occlusion. Neighbors are compared by their readings closest to run k, since a long
+            neighbor can show another number further away (a later swap between teammates).
+            """
+            number, n = main_number(numbers[runs[k][1]:runs[k][2]])
+            if n < self.min_swap_crops:
+                return False
+            near = 2 * self.min_swap_crops
+            neighbors = []
+            if k > 0:
+                neighbors.append(main_number([x for x in numbers[runs[k - 1][1]:runs[k - 1][2]] if x is not None][-near:])[0])
+            if k + 1 < len(runs):
+                neighbors.append(main_number([x for x in numbers[runs[k + 1][1]:runs[k + 1][2]] if x is not None][:near])[0])
+            return bool(neighbors) and all(m is not None and m != number for m in neighbors)
+
+        def purity(run):
+            counts = votes(run)
+            return counts[run[0]] / sum(counts.values()) if counts else 1.0
+
+        length = lambda r: r[2] - r[1]
+        runs = relabel(_runs(smooth))
+        while len(runs) > 1:
+            short = [k for k in range(len(runs)) if length(runs[k]) < self.min_team_run]
+            occluded = [k for k in range(1, len(runs) - 1)
+                        if length(runs[k]) < self.max_occlusion and runs[k - 1][0] == runs[k + 1][0]
+                        and not other_player(runs, k)]
+            impure = [k for k in range(len(runs))
+                      if purity(runs[k]) < self.min_team_purity and not other_player(runs, k)]
+            candidates = short or occluded or impure
+            if not candidates:
+                break
+            k = min(candidates, key=lambda r: length(runs[r]))
+            # Absorb the run into its longer neighbor
+            left = runs[k - 1] if k > 0 else None
+            right = runs[k + 1] if k + 1 < len(runs) else None
+            target = left if right is None or (left is not None and length(left) >= length(right)) else right
+            target[1], target[2] = min(target[1], runs[k][1]), max(target[2], runs[k][2])
+            del runs[k]
+            runs = relabel(runs)
+        return [team for team, start, end in runs for _ in range(start, end)]
+
+    # --- 2-3. split tracks into pieces, label them ----------------------------------------------
+
+    def split_tracks(self, player_tracks, readings, torso_teams, crop_teams):
+        """
+        Pieces of tracks that each show one person: [{"track", "frames", "team", "number", "reads"}].
+        torso_teams[frame][track_id] and crop_teams[frame][track_id] are the jersey team classified
+        in that frame alone, from the torso patch and from the number crop.
+        """
+        frames_of = defaultdict(list)
+        for frame_num, players in enumerate(player_tracks):
+            for tid in players:
+                frames_of[tid].append(frame_num)
+
+        pieces = []
+        for tid, frames in frames_of.items():
+            numbers = [readings[f][tid][0] if tid in readings[f] and readings[f][tid][1] >= self.min_conf else None for f in frames]
+            teams = self._track_teams([torso_teams[f].get(tid) for f in frames], [crop_teams[f].get(tid) for f in frames], numbers)
+            for team, start, end in _runs(teams):
+                span = frames[start:end]
+                reads = [(f, readings[f][tid][0]) for f in span
+                         if tid in readings[f] and readings[f][tid][1] >= self.min_conf]
+                if len(reads) < 2:
+                    pieces.append(self._piece(tid, span, team, reads))
+                    continue
+                # Split at changes of number: the boundary goes halfway between the last reading of
+                # one number and the first of the next
+                segments = _segment_numbers(reads, self.split_penalty)
+                cut = 0
+                for k, (_, first, last) in enumerate(segments):
+                    if k + 1 < len(segments):
+                        boundary = (reads[last][0] + reads[segments[k + 1][1]][0] + 1) // 2
+                        end_idx = next(i for i, f in enumerate(span) if f >= boundary)
+                    else:
+                        end_idx = len(span)
+                    sub = span[cut:end_idx]
+                    pieces.append(self._piece(tid, sub, team, [r for r in reads if sub[0] <= r[0] <= sub[-1]]))
+                    cut = end_idx
+        return pieces
+
+    def _piece(self, tid, frames, team, reads):
+        counts = Counter(text for _, text in reads)
+        number = None
+        if counts:
+            # A two-digit number needs 3 readings of its own to collect partial views: 2 stray "10"s
+            # on a navy player showing only a "0" (video_2) aren't enough to name them #10
+            text, n = _best_number(counts, min_direct=3)
+            if n >= self.min_number_reads and n >= self.min_number_share * len(reads):
+                number = text
+        return {"track": tid, "frames": frames, "team": team, "number": number, "reads": counts}
+
+    # --- 4. merge pieces into players -----------------------------------------------------------
+
+    def merge(self, pieces):
+        """
+        Give each piece a player ID. Pieces with the same team and number become one player, as
+        long as they don't overlap in time (two people can't wear the same number on one team at
+        once, so an overlap means a misreading: the piece with fewer readings keeps its own ID).
+        Pieces without a number each stay a player of their own.
+
+        Returns ({piece index: player ID}, {player ID: {"team", "number"}}).
+        """
+        order = sorted(range(len(pieces)), key=lambda i: (-sum(pieces[i]["reads"].values()), pieces[i]["frames"][0]))
+        players, frames_of, assignment = {}, {}, {}
+        by_key = {}
+        # Pieces with the most readings claim their number first, so in a conflict the best-read
+        # piece keeps it
+        for i in order:
+            p = pieces[i]
+            key = (p["team"], p["number"]) if p["number"] is not None else None
+            pid = by_key.get(key) if key is not None else None
+            if pid is not None and len(frames_of[pid] & set(p["frames"])) > self.max_overlap_frames:
+                pid = None                       # conflicts with the player already holding this number
+            if pid is None:
+                pid = len(players)
+                players[pid] = {"team": p["team"], "number": p["number"] if key is not None and key not in by_key else None}
+                frames_of[pid] = set()
+                if key is not None and key not in by_key:
+                    by_key[key] = pid
+            frames_of[pid] |= set(p["frames"])
+            assignment[i] = pid
+
+        # Renumber by first appearance so IDs grow along the clip
+        first = sorted(players, key=lambda pid: min(frames_of[pid]))
+        renumber = {old: new for new, old in enumerate(first)}
+        return ({i: renumber[pid] for i, pid in assignment.items()},
+                {renumber[pid]: info for pid, info in players.items()})
+
+    # --- everything -----------------------------------------------------------------------------
+
+    def identify(self, video_frames, player_tracks, readings, team_assigner):
+        """
+        Returns (player_tracks keyed by player ID, {player ID: {"team", "number", "tracks"}},
+        per-frame team assignment {player ID: team}, pieces).
+        """
+        torso_teams, crop_teams = [], []
+        for frame_num, players in enumerate(player_tracks):
+            teams = {}
+            for tid, p in players.items():
+                color = team_assigner.get_player_color(video_frames[frame_num], p["bbox"])
+                if color is not None:
+                    teams[tid] = team_assigner.classify_color(color)
+            torso_teams.append(teams)
+            crop_teams.append({tid: team_assigner.classify_color(color) for tid, (_, _, color) in readings[frame_num].items()})
+
+        pieces = self.split_tracks(player_tracks, readings, torso_teams, crop_teams)
+        piece_player, players = self.merge(pieces)
+
+        tracks = [{} for _ in player_tracks]
+        assignment = [{} for _ in player_tracks]
+        for i, piece in enumerate(pieces):
+            pid = piece_player[i]
+            players[pid].setdefault("tracks", []).append(piece["track"])
+            for f in piece["frames"]:
+                tracks[f][pid] = player_tracks[f][piece["track"]]
+                if piece["team"] is not None:
+                    assignment[f][pid] = piece["team"]
+        for info in players.values():
+            info["tracks"] = sorted(set(info["tracks"]))
+        return tracks, players, assignment, pieces
+
+
+def player_labels(players):
+    """{player ID: label}: "#12" for a player whose number was read, else "P" and the player ID."""
+    return {pid: f"#{info['number']}" if info.get("number") is not None else f"P{pid}" for pid, info in players.items()}

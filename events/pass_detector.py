@@ -1,0 +1,321 @@
+"""
+Passes and turnovers from the sequence of ball holders (section 2 of docs/stats_roadmap.md).
+
+The possession detector gives the player holding the ball in each frame (or nobody). Reading
+those stretches in order:
+- a pass:     the ball goes from one player to a teammate, with at most max_gap_s with nobody
+              holding it in between
+- a turnover: the ball goes to an opponent within max_gap_s; a steal for the player who gets it
+
+Longer gaps are neither: the ball was shot, rebounded, loose or out of bounds, and without shot
+detection a missed shot and a defensive rebound can't be told from a turnover. See docs/events.md.
+"""
+import numpy as np
+
+
+class PassDetector:
+    def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_same_iou=0.3, min_hold_conf=0.2):
+        self.fps = fps
+        self.max_gap = int(round(max_gap_s * fps))
+        # A steal keeps the ball: the new team must hold on this long (nobody holding it in between
+        # counts as still theirs) before the ball goes back. Otherwise it was the holder detection
+        # flickering between a ball handler and a defender in contact.
+        self.min_keep = int(round(min_keep_s * fps))
+        # Two tracks can sit on one player for a while (video_3: two boxes on #13); a "pass"
+        # between boxes overlapping this much (IoU) is one person
+        self.max_same_iou = max_same_iou
+        # A possession needs the ball actually seen: the median detection confidence of the ball
+        # over the stretch (0 where undetected) must reach this. Real holds in the test clips have
+        # 0.25-0.88; chains of weak look-alikes on a player (video_3: a ball-like spot on red #2
+        # while the real ball was lost in a scramble) 0.00-0.12
+        self.min_hold_conf = min_hold_conf
+        # A pass through traffic passes opponents' boxes: a short "possession" by the other team
+        # between two holders of one team is the ball flying past, not a turnover and a steal back
+        self.max_flyby = int(round(max_flyby_s * fps))
+        # A defender in contact with a dribbler can "hold" the ball for a moment; when the same
+        # player has it before and after, an opponent run up to this long is contact, not a steal
+        # and a steal back (video_4: red P5 for 0.7 s in the middle of white #21's dribble)
+        self.max_contact = int(round(max_contact_s * fps))
+        # A "pass" between two players closer than this is more likely the holder detection switching
+        # between two players fighting over the ball than a real pass
+        self.min_pass_m = min_pass_m
+
+    @staticmethod
+    def stretches(holders, player_teams):
+        """[{"holder", "team", "start", "end"}] for each stretch of one player holding the ball (end exclusive)."""
+        out = []
+        for i, h in enumerate(holders):
+            if h is None:
+                continue
+            if out and out[-1]["holder"] == h and out[-1]["end"] == i:
+                out[-1]["end"] = i + 1
+            else:
+                out.append({"holder": h, "team": player_teams.get(h), "start": i, "end": i + 1})
+        return out
+
+    def _drop_flybys(self, stretches):
+        """
+        Remove runs of stretches by one team that last under max_flyby frames and sit between
+        stretches of the other team (each gap within max_gap). In video_2 a kick-out pass flew past
+        two defenders for 0.5 s and read as a steal followed by a steal back. If the same player
+        holds the ball on both sides, runs up to max_contact frames go too (a defender in contact).
+        """
+        runs = []                                   # [team, first index, last index]
+        for i, st in enumerate(stretches):
+            if runs and runs[-1][0] == st["team"] and st["start"] - stretches[runs[-1][2]]["end"] <= self.max_gap:
+                runs[-1][2] = i
+            else:
+                runs.append([st["team"], i, i])
+        drop = set()
+        for k in range(1, len(runs) - 1):
+            team, a, b = runs[k]
+            before, after = runs[k - 1], runs[k + 1]
+            if before[0] != after[0] or before[0] == team:
+                continue
+            span = stretches[b]["end"] - stretches[a]["start"]
+            gaps_ok = (stretches[a]["start"] - stretches[before[2]]["end"] <= self.max_gap
+                       and stretches[after[1]]["start"] - stretches[b]["end"] <= self.max_gap)
+            same_holder = stretches[before[2]]["holder"] == stretches[after[1]]["holder"]
+            if gaps_ok and (span < self.max_flyby or (same_holder and span < self.max_contact)):
+                drop.update(range(a, b + 1))
+        return [st for i, st in enumerate(stretches) if i not in drop]
+
+    def holder_stretches(self, holders, player_teams, positions, touches=(), ball_conf=None):
+        """
+        The stretches of one player holding the ball, in order, without fly-bys (_drop_flybys).
+        A shot rising past another player's box is handled by the shot detector (ShotDetector).
+        touches: one-frame touches (find_touches), added as one-frame stretches where nobody holds
+        the ball, so a catch-and-pass counts as a pass in and a pass out.
+        ball_conf: per frame the selected ball's detection confidence (0 where not detected);
+        stretches where the ball was mostly unseen (median below min_hold_conf) are dropped.
+        """
+        stretches = self.stretches(holders, player_teams)
+        if ball_conf is not None:
+            stretches = [st for st in stretches
+                         if np.median(ball_conf[st["start"]:st["end"]]) >= self.min_hold_conf]
+        for f, pid in touches:
+            if holders[f] is None:
+                stretches.append({"holder": pid, "team": player_teams.get(pid), "start": f, "end": f + 1, "touch": True})
+        stretches.sort(key=lambda st: st["start"])
+        return self._drop_flybys(stretches)
+
+    def _same_player(self, player_tracks, a, b):
+        """
+        Do the two holders' boxes overlap heavily at the handover (two tracks on one player)? The
+        passer's box at the release is compared with the receiver's at the catch, and both in each
+        of those frames: duplicate tracks often take turns, one box missing while the other is there.
+        """
+        release, catch = a["end"] - 1, b["start"]
+
+        def box_near(pid, frames):
+            for f in frames:
+                if 0 <= f < len(player_tracks) and pid in player_tracks[f]:
+                    return player_tracks[f][pid]
+            return None
+
+        # The passer's last box up to 5 frames before the release, the receiver's first up to 5 after the catch
+        pairs = [(box_near(a["holder"], range(release, release - 6, -1)), box_near(b["holder"], range(catch, catch + 6)))]
+        for f in (release, catch):
+            pairs.append((player_tracks[f].get(a["holder"]), player_tracks[f].get(b["holder"])))
+        for pa, pb in pairs:
+            if pa is not None and pb is not None:
+                x1, y1, x2, y2 = pa["bbox"]
+                u1, v1, u2, v2 = pb["bbox"]
+                iw, ih = max(0, min(x2, u2) - max(x1, u1)), max(0, min(y2, v2) - max(y1, v1))
+                inter = iw * ih
+                union = (x2 - x1) * (y2 - y1) + (u2 - u1) * (v2 - v1) - inter
+                if union > 0 and inter / union >= self.max_same_iou:
+                    return True
+        return False
+
+    def _kept(self, stretches, k):
+        """Frames the team of stretch k keeps the ball from its start, until the other team holds it."""
+        team = stretches[k]["team"]
+        for later in stretches[k + 1:]:
+            if later["team"] != team:
+                return later["start"] - stretches[k]["start"]
+        return None                          # kept to the end of the clip: can't tell how long
+
+    def detect(self, holders, player_teams, positions, shots=(), touches=(), player_tracks=None, ball_conf=None):
+        """
+        holders:      per frame the player ID holding the ball, or None (BallPossessionDetector.detect)
+        player_teams: {player ID: team}, from the player identities (jersey_numbers.PlayerIdentifier).
+                      Not the holder's jersey color in the frame: with a defender pressed against
+                      the ball handler, the defender's jersey fills the crop.
+        positions:    per frame {player ID: (x, y) metres} (drawers.positions_by_frame)
+        shots:        shot events (ShotDetector.detect): a change of holder across a shot is a
+                      rebound or an inbound, not a pass or a turnover; stretches a shot marks to
+                      "ignore" (the ball rising past a box, contested touches) aren't possessions
+        touches:      quick catch-and-pass touches (find_touches)
+        player_tracks: per frame boxes, to skip "passes" between two tracks on one player
+
+        There is no ball-speed check: holder stretches start and end at the possession smoothing's
+        boundaries, accurate to a few frames, so a real short pass often has no gap at all (video_3:
+        P6 to red #12 over 8 m, red #2 to the wing over 6 m). A ball flying past a box is handled by
+        the fly-by rule (opponents) and the shot detector (a shot rising past a teammate).
+
+        Returns a time-ordered list of events, each a dict:
+            "type":     "pass" or "turnover"
+            "from", "to":          player IDs (for a turnover, "to" made the steal)
+            "team":     team of the player who had the ball
+            "release":  last frame the ball was with "from"
+            "catch":    first frame the ball was with "to"
+            "length":   metres between the two players at release and catch (None if unknown)
+        """
+        events = []
+        stretches = self.holder_stretches(holders, player_teams, positions, touches, ball_conf)
+        shot_frames = [e["frame"] for e in shots if e["type"] == "shot"]
+        ignore = {k for e in shots if e["type"] == "shot" for k in e.get("ignore", [])}
+        stretches = [st for st in stretches if (st["holder"], st["start"]) not in ignore]
+        for k, (a, b) in enumerate(zip(stretches, stretches[1:])):
+            if a["holder"] == b["holder"] or b["start"] - a["end"] > self.max_gap:
+                continue
+            if any(a["start"] <= f <= b["start"] for f in shot_frames):
+                continue
+            if player_tracks is not None and self._same_player(player_tracks, a, b):
+                continue
+            if a["team"] is None or b["team"] is None:
+                continue
+            release, catch = a["end"] - 1, b["start"]
+            p, q = positions[release].get(a["holder"]), positions[catch].get(b["holder"])
+            length = float(np.hypot(p[0] - q[0], p[1] - q[1])) if p is not None and q is not None else None
+            if a["team"] == b["team"]:
+                if length is not None and length < self.min_pass_m:
+                    continue
+                kind = "pass"
+            else:
+                kept = self._kept(stretches, k + 1)
+                if kept is not None and kept < self.min_keep:
+                    continue
+                kind = "turnover"
+            events.append({"type": kind, "from": a["holder"], "to": b["holder"], "team": a["team"],
+                           "release": release, "catch": catch, "length": length})
+        return events
+
+    @staticmethod
+    def counts(events, num_frames):
+        """
+        Running totals per frame, {kind: {team: n}} for "pass", "turnover", "shot", "made",
+        "points" and "rebound", counted when the event happens (the catch for passes and turnovers).
+        """
+        totals = {k: {1: 0, 2: 0} for k in ("pass", "turnover", "shot", "made", "points", "rebound")}
+        by_frame = {}
+        for e in events:
+            by_frame.setdefault(event_frame(e), []).append(e)
+        running = []
+        for f in range(num_frames):
+            for e in by_frame.get(f, []):
+                team = e["team"]
+                totals[e["type"]][team] = totals[e["type"]].get(team, 0) + 1
+                if e["type"] == "shot" and e["made"]:
+                    totals["made"][team] = totals["made"].get(team, 0) + 1
+                    totals["points"][team] = totals["points"].get(team, 0) + (e["points"] or 2)
+            running.append({k: dict(v) for k, v in totals.items()})
+        return running
+
+
+def find_touches(ball_tracks, ball_detected, player_tracks, hoop_boxes=None, span=3, min_speed=4.0, max_cos=0.0,
+                 min_side_speed=2.0, max_reach=0.25, reach_top=-0.1, reach_bottom=0.6):
+    """
+    Quick touches the holder detection can't see: a catch-and-pass or a tip, where the ball is in a
+    player's hands for only a few frames (video_2: white #12 caught a pass overhead and passed it
+    on within 0.1 s). A touch is a frame where the ball, moving at least min_speed px/frame both
+    in and out over `span` frames, turns by more than 90 degrees (cos < max_cos) and reverses its
+    sideways direction (at least min_side_speed px/frame each way), within max_reach
+    box heights of a player's reach: a vertical line down the middle of their box, from a little
+    above the head (reach_top) to the hips (reach_bottom).
+
+    Not touches: the top of a lob and a dribble only reverse the ball's vertical direction, so the
+    sideways reversal excludes them (without it, 22 "touches" were found in video_2); floor bounces
+    are below the reach line; turns near a hoop (shots, rim bounces) are left to the shot detector.
+
+    Returns [(frame, player ID)], one per touch.
+    """
+    n = len(ball_tracks)
+
+    def center(f):
+        b = ball_tracks[f].get(1, {}).get("bbox") if 0 <= f < n else None
+        return None if b is None else np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])
+
+    def near_hoop(f, c):
+        for x1, y1, x2, y2, *_ in (hoop_boxes[f] if hoop_boxes is not None else []):
+            w, h = x2 - x1, y2 - y1
+            if x1 - w <= c[0] <= x2 + w and y1 - 2 * h <= c[1] <= y2 + h:
+                return True
+        return False
+
+    found = []
+    for f in range(span, n - span):
+        c, a, b = center(f), center(f - span), center(f + span)
+        if c is None or a is None or b is None or not any(ball_detected[max(0, f - 1):f + 2]):
+            continue
+        v_in, v_out = (c - a) / span, (b - c) / span
+        s_in, s_out = np.linalg.norm(v_in), np.linalg.norm(v_out)
+        if s_in < min_speed or s_out < min_speed or near_hoop(f, c):
+            continue
+        cos = float(v_in @ v_out) / (s_in * s_out)
+        if cos >= max_cos or v_in[0] * v_out[0] >= 0 or min(abs(v_in[0]), abs(v_out[0])) < min_side_speed:
+            continue
+        best, best_d = None, None
+        for pid, p in player_tracks[f].items():
+            x1, y1, x2, y2 = p["bbox"]
+            h = max(y2 - y1, 1.0)
+            top, bottom = y1 + reach_top * h, y1 + reach_bottom * h
+            d = np.hypot(c[0] - (x1 + x2) / 2, max(top - c[1], 0, c[1] - bottom)) / h
+            if d <= max_reach and (best_d is None or d < best_d):
+                best, best_d = pid, d
+        if best is not None:
+            found.append((f, best, cos))
+    # One touch per run of neighbouring frames: the sharpest turn
+    touches = []
+    for f, pid, cos in found:
+        if touches and f - touches[-1][0] <= span and touches[-1][1] == pid:
+            if cos < touches[-1][2]:
+                touches[-1] = (f, pid, cos)
+        else:
+            touches.append((f, pid, cos))
+    return [(f, pid) for f, pid, _ in touches]
+
+
+def event_frame(e):
+    """The frame an event happens: the catch for passes and turnovers, else its frame."""
+    return e["catch"] if "catch" in e else e["frame"]
+
+
+def add_event_stats(player_stats, team_stats, events):
+    """
+    Add event counts to the per-player and per-team stats: passes, passes received, pass distance,
+    turnovers, steals, shots, makes, points, three-point attempts and makes, and offensive and
+    defensive rebounds.
+    """
+    keys = ("passes", "passes_received", "pass_distance", "turnovers", "steals", "shots", "makes", "points",
+            "threes", "threes_made", "offensive_rebounds", "defensive_rebounds")
+    for s in list(player_stats.values()) + list(team_stats.values()):
+        s.update({k: 0.0 if k == "pass_distance" else 0 for k in keys})
+
+    def add(targets, key, value=1):
+        for t in targets:
+            if t is not None:
+                t[key] += value
+
+    for e in events:
+        team = team_stats.get(e["team"])
+        if e["type"] == "pass":
+            add([player_stats.get(e["from"]), team], "passes")
+            add([player_stats.get(e["from"]), team], "pass_distance", e["length"] or 0.0)
+            add([player_stats.get(e["to"])], "passes_received")
+        elif e["type"] == "turnover":
+            add([player_stats.get(e["from"]), team], "turnovers")
+            add([player_stats.get(e["to"]), team_stats.get(3 - e["team"]) if e["team"] in (1, 2) else None], "steals")
+        elif e["type"] == "shot":
+            who = [player_stats.get(e["shooter"]), team]
+            add(who, "shots")
+            if e["points"] == 3:
+                add(who, "threes")
+            if e["made"]:
+                add(who, "makes")
+                add(who, "points", e["points"] or 2)
+                if e["points"] == 3:
+                    add(who, "threes_made")
+        elif e["type"] == "rebound":
+            add([player_stats.get(e["player"]), team], "offensive_rebounds" if e["offensive"] else "defensive_rebounds")

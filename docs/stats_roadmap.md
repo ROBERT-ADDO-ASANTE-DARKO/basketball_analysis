@@ -1,0 +1,142 @@
+# Player and team stats: roadmap
+
+What the pipeline can measure, how, and in what order to build it. Status is kept up to date as items are done.
+
+Everything builds on what the pipeline already produces per frame:
+- each player's court position (metres) and team
+- smoothed speed and distance ([speed_and_distance.md](speed_and_distance.md))
+- the ball's position in the image
+- the ball holder and their team ([ball_possession.md](ball_possession.md))
+
+**Identity used to be the main limit.** Stats were kept per track ID, so an ID swap handed the rest of one player's numbers to another. Section 4 now gives players identities from jersey colors and numbers. Players whose number is never read are still split into pieces, though. The test clips are also short (4–10 s per analysed stretch), so totals are small. These stats become meaningful over full possessions or quarters.
+
+## 1. Totals from what we already compute
+
+**Status: done** (see [player_stats.md](player_stats.md))
+
+| Stat | How |
+|---|---|
+| Time on ball, touches | Sum the possession stretches per player: seconds holding the ball, and the number of separate stretches. |
+| Speed zones, sprints | Split each player's time into walking (< 2 m/s), jogging (2–4), running (4–5.5) and sprinting (> 5.5). A sprint is ≥ 0.5 s above 5.5 m/s. Also report the distance covered at high speed. |
+| Court zones, heatmaps | From court positions: time in the paint, mid-range, beyond the arc, and out of bounds. Heatmaps per team on the court diagram. |
+| Distance with and without the ball | Split each player's distance by whether they held the ball at the time. |
+
+## 2. Events from the sequence of ball holders
+
+**Status: passes and turnovers done** (see [events.md](events.md)), with missed shots and rebounds kept apart from turnovers. **Pending:** pressure on the ball handler, team spacing, transition vs half court.
+
+| Stat | How |
+|---|---|
+| Passes | The ball goes from one player to a teammate, with at most about 1.5 s with nobody holding it in between. Pass length comes from the two players' court positions. |
+| Turnovers and steals | The ball goes from a player to an opponent: a turnover for the first player and a steal for the second. |
+| Pressure on the ball handler | Each frame, the court distance from the holder to the nearest opponent. Report the average, and the share of time an opponent is within 1.5 m. |
+| Team spacing | Per team per frame, the area covered by its players (convex hull) and their mean distance apart, compared between offense and defense. |
+| Transition vs half court | When a team gains the ball, the time until the ball crosses half court. |
+
+**Risk:** accuracy depends on the holder detection. One wrong stretch makes a fake pass or turnover, so events need spot-checking against the video, as was done for possession.
+
+## 3. Shots and scoring
+
+**Status: partly done** (see [events.md](events.md)): shot attempts, makes, 2 or 3 points, field goal %, points and rebounds. **Pending:** assists, the shot chart, and a league option for the three-point line (see section 5).
+
+The detector has a `Hoop` class. Hoop boxes can be cached like the referee boxes and tracked like the ball.
+
+| Stat | How |
+|---|---|
+| Shot attempts | The ball leaves the holder and rises toward the hoop box. |
+| Makes and misses | A make is the ball going down through the hoop box within about 2 s. Otherwise it's a miss. |
+| 2 or 3 points, shot chart | The shooter's court position at release. Beyond 7.24 m from the rim (6.7 m in the corners) is a three. Plot makes and misses on the court. |
+| Field goal %, points | Follows from attempts, makes and 2/3 points. |
+| Rebounds | The first holder after a miss: offensive or defensive by team. |
+| Assists | A pass followed within a few seconds by a made shot by the receiver. |
+
+**Prerequisite (done):** better ball detection. The tracker now keeps several candidates per frame, drops ones that stay still in the world (camera motion compensated) and picks the best path through the rest (see [events.md](events.md)).
+
+## 4. Stable player identity
+
+**Status: done** (see [player_identity.md](player_identity.md)). Models trained by `training/train_jersey_numbers.ipynb`: the detector reaches 0.98 mAP50 and the reader 98% accuracy at confidence ≥ 0.7. In the clips, 3–8 players per clip get a number, and three cross-team swaps are now split correctly.
+
+Read jersey numbers so each player keeps one identity across ID swaps and re-entries. Without it, everything above works for team totals, but per-player numbers can be split or mixed up.
+
+1. **Detect numbers:** a YOLO number detector, trained on the `number` class of Roboflow `roboflow-jvuqo/basketball-player-detection-3-ycjdo` v18 (2,855 training boxes, about 18 px tall at 720p).
+2. **Read them:** PARSeq, a scene-text recognizer pretrained on many fonts, used zero-shot with its output limited to digits (`jersey_numbers/parseq_reader.py`). It replaced our own digit reader (`jersey_numbers/number_reader.py`), which misread several of our clips' fonts; fine-tuning that reader on our clips didn't generalize (see [player_identity.md](player_identity.md)).
+3. **Assign readings to players:** each number box goes to the player box it sits in. Only confident readings are kept.
+4. **Split tracks at ID swaps:** where the jersey team changes (number-crop colors count most) or, with strong evidence, where the confident readings change number.
+5. **Label each piece:** team (jersey color) plus number.
+6. **Merge:** join pieces with the same identity across tracks.
+7. **Re-key:** possession, speed and stats use players instead of tracks.
+
+## 5. Longer and edited footage
+
+**Status: not started.** Found by testing on video_4, a condensed broadcast clip of a women's college game (see [video_4_test.md](video_4_test.md)). Running on part of a clip (`--start`, `--duration`) and streaming frames from disk already work.
+
+| Item | How |
+|---|---|
+| Scene cuts | Split the analysis at cuts, so tracks, speeds and possession don't run across them. A colour-histogram jump finds most cuts, but missed one between two similar main-camera views (the game clock jumped from 4:44 to 3:44); a game-clock or homography jump check would catch those. |
+| Replays, close-ups and graphics | Skip stretches that aren't live play from the main camera. Frames with no court keypoints, or a homography far from its neighbours, are a likely signal. |
+| League option for the three-point line | College is 6.75 m (NBA 7.24 m). The keypoint model still predicts NBA-style three-point keypoints, so the homography template stays NBA; only the drawn line, the "beyond the arc" zone and 2 vs 3 points change. |
+| Speed | About 2.7 s per frame on the test CPU (a 77 s clip takes close to 2 h uncached). Options: a GPU, or running some detectors (court keypoints, number detection) on every 2nd–3rd frame. |
+
+## 6. Accuracy of existing features
+
+**Status: open issues**, each seen in the test clips.
+
+| Issue | Where | Idea |
+|---|---|---|
+| Unnumbered players stay split | "P" pieces aren't joined across tracks, so one person can appear as several players. Over a 48.6 s SportsMOT clip the tracker gave 10 players 29 IDs, and jersey numbers only brought IDF1 from 0.47 to 0.66; most of the rest is unnumbered pieces (section 8) | Join pieces by position and time, as for referee tracks, where no other player could be the same person |
+| Faint numbers lose a digit | video_2's white #11 is labelled "#1" | Prefer a two-digit reading seen even once when the one-digit reading is one of its digits and the piece is short of readings |
+| Team from torso colour without a readable number | video_1 track 5: a blurred dark-jersey player against the light floor reads as the light team | Mask out floor-coloured pixels before taking the jersey colour |
+| Makes not seen going in | A make counts only if the ball is seen above and then through the rim | Use the inbound rule the other way: if the other team inbounds from the baseline right after a shot, it was probably a make |
+| Team possession after a make | It changes at the inbound, not at the make | Switch possession at the make |
+| Loose-ball recoveries count as passes | video_3: P8 knocked the ball loose and #8 collected it | Require the ball to fly (no long low bounce) between passer and receiver |
+| Out-of-bounds passes | Not detected | Needs the ball's height, which one camera doesn't give; possibly the ball leaving the court region in the image followed by an inbound |
+| Crowd look-alikes | The ball marker can sit on a spot in the crowd while the real ball is undetected | Penalise ball candidates far outside the court region |
+| End of video_3 | A probable change of possession at about 7.9 s (the shot clock resets) isn't detected | Reading the shot clock would confirm changes of possession |
+
+## 7. Housekeeping
+
+| Item | Notes |
+|---|---|
+| Commit to git | Nothing is committed yet; every project file is untracked. `.env` is in `.gitignore`. |
+| `requirements.txt` | Lists `tracker`, but the code imports `trackers`. |
+| Unused models | `models/jersey_number_reader.pt` and `models/jersey_number_reader_ft.pt` are kept for comparison only; the pipeline uses PARSeq. |
+
+## 8. Testing on longer footage (SportsMOT)
+
+**Status: set up; 1 of 15 clips run.** Paused while we work on the existing clips.
+
+**Data.** SportsMOT's validation split (MCG-NJU, ICCV 2023, CC BY-NC 4.0) has 15 basketball clips of 20–49 s (8.4 min in all), at 720p and 25 fps. They come from 4 broadcast games and contain no shot changes. Every player is boxed and keeps one ground-truth ID for the whole clip.
+- `training/sportsmot_to_video.py` turns the clips into videos at `D:/sportsmot/videos/`, kept outside OneDrive because the 15 clips take 729 MB. It saves the ground truth to `training/datasets/sportsmot_gt/`.
+- `training/eval_sportsmot.py` scores tracking against the ground truth (MOTA, IDF1, HOTA, ID switches). It scores both the raw tracker and the identified players, which `main.py` saves as `stubs/<clip>/player_tracks_identified.pkl`.
+
+**First clip:** `v_5ekaksddqrc_c003`, 48.6 s from the 2018 FIBA Women's World Cup, Australia vs USA.
+
+| Area | Result |
+|---|---|
+| Player detection | Recall 91%, precision 98.7%, MOTA 0.89. |
+| Identity | The raw tracker uses 29 IDs for the 10 players (IDF1 0.47, HOTA 0.47). After the identity step: IDF1 **0.66**, HOTA 0.59. 9 players numbered. |
+| Ball | Confidently detected (≥ 0.3) in only 26% of frames, against 59–95% in the other test clips. The FIBA ball, two-tone and about 10 px across in this wide view, is often missed even when clearly visible. |
+| Possession and events | Unreliable because of the ball: holders in only about 10 of 48 s. |
+| Speed | 44 min for 1,215 frames (about 2.2 s per frame). |
+
+**Pending:**
+
+| Item | Notes |
+|---|---|
+| Run one clip from each of the other three games | `v_00HRwkvvjtQ_c001` (46.5 s), `v_BgwzTUxJaeU_c014` (40 s), `v_4r8QL_wglzQ_c001` (35.4 s); about 2–2.5 h on CPU. Shows whether the ball problem is FIBA-specific and gives tracking scores across games. |
+| Ball detector for other balls | If the ball problem is FIBA-specific (or general on wide views), fine-tune the detector's Ball class on more varied footage: FIBA and college balls, smaller balls in wide views. SportsMOT has no ball boxes, so the labels would come from elsewhere (Roboflow ball datasets) or from hand-labelling SportsMOT frames. |
+| Join unnumbered pieces | The biggest identity gain left on long clips (section 6). |
+| The remaining 11 clips | Only if the scores above are worth it; about 7 h on CPU. |
+
+## Order
+
+**Done:** sections 1 and 4, passes and turnovers from section 2, shots, makes and rebounds from section 3, and ball detection.
+
+**Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
+1. Housekeeping (section 7): commit the work, fix `requirements.txt`.
+2. Assists and the shot chart (section 3): small, they build on events that already exist.
+3. Pressure, spacing and transition (section 2).
+4. Scene cuts and replays (section 5), before analysing whole edited clips; with them, the league option for the three-point line.
+5. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
+6. Speed (section 5), when clips get longer.
+7. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

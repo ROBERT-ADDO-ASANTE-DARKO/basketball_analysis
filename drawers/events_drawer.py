@@ -1,0 +1,264 @@
+"""
+Overlays for passes, turnovers, shots and rebounds (events.PassDetector, events.ShotDetector):
+- in the game view: a curved arrow from passer to receiver that draws itself while the ball is
+  in the air and fades after the catch; a "STEAL" burst around the player who took the ball; a
+  shot arc from the shooter to the hoop, with "+2" / "+3" bursting from the rim on a make; a
+  "REBOUND" tag on the rebounder
+- on the minimap: passes as arrows between the players' court positions, shots as arrows to the
+  basket
+- under the possession bar: each team's passes, turnovers, field goals and rebounds so far, and
+  the latest event
+"""
+import cv2
+import numpy as np
+
+from court_keypoints.court_template import COURT_LENGTH, MID_Y, RIM_X
+from events import event_frame
+
+FONT = cv2.FONT_HERSHEY_SIMPLEX
+STEAL_COLOR = (0, 215, 255)      # gold (BGR): stands out from both team colors
+SCORE_COLOR = (80, 255, 120)     # green for a made shot
+
+
+def _fade(age, hold, fade):
+    """Opacity of an event `age` seconds after it happened: 1 while held, then down to 0."""
+    if age < 0:
+        return 0.0
+    if age <= hold:
+        return 1.0
+    return max(0.0, 1.0 - (age - hold) / fade)
+
+
+def _blend(frame, overlay, alpha):
+    """frame <- overlay * alpha + frame * (1 - alpha) (the overlay starts as a copy of the frame)."""
+    if alpha >= 0.999:
+        return overlay
+    return cv2.addWeighted(overlay, alpha, frame, 1 - alpha, 0)
+
+
+def _chest(bbox):
+    x1, y1, x2, y2 = bbox
+    return np.array([(x1 + x2) / 2, y1 + 0.35 * (y2 - y1)], dtype=np.float32)
+
+
+def _arc(p, q, lift=0.3, n=40):
+    """Points of a quadratic curve from p to q, bowed upward by `lift` x the distance (a lob shape)."""
+    mid = (p + q) / 2
+    control = mid - np.array([0, lift * np.linalg.norm(q - p)], dtype=np.float32)
+    t = np.linspace(0, 1, n)[:, None]
+    return (1 - t) ** 2 * p + 2 * (1 - t) * t * control + t ** 2 * q
+
+
+def _outlined_text(img, text, center_x, baseline_y, scale, color, thickness=2):
+    (w, _), _ = cv2.getTextSize(text, FONT, scale, thickness)
+    org = (int(center_x - w / 2), int(baseline_y))
+    cv2.putText(img, text, org, FONT, scale, (0, 0, 0), thickness + 3, cv2.LINE_AA)
+    cv2.putText(img, text, org, FONT, scale, color, thickness, cv2.LINE_AA)
+
+
+class EventsDrawer:
+    def __init__(self, team_colors, fps, width, top, labels=None, height=58, alpha=0.85, hold_s=0.6, fade_s=0.9):
+        self.team_colors = team_colors   # {team: BGR}, same as PlayerTracksDrawer
+        self.fps = fps
+        self.width = width               # panel width: MinimapDrawer.width, to sit under the possession bar
+        self.top = top
+        self.labels = labels or {}
+        self.height = height
+        self.alpha = alpha
+        self.hold_s = hold_s             # an event stays at full strength this long after it happens...
+        self.fade_s = fade_s             # ...then fades out over this long
+        self.banner_s = 2.5              # the panel's "latest event" line stays this long
+
+    def _label(self, pid):
+        return str(self.labels.get(pid, pid))
+
+    def _age(self, event, frame_num):
+        """Seconds since the event (the catch for passes; negative while the ball is in the air)."""
+        return (frame_num - event_frame(event)) / self.fps
+
+    def _start(self, e):
+        """First frame to draw an event: the release for passes, turnovers and shots."""
+        return e.get("release", event_frame(e))
+
+    # --- game view ------------------------------------------------------------------------------
+
+    def draw_game(self, video_frames, events, player_tracks, hoop_boxes):
+        """Pass and shot arcs, steal bursts and rebound tags on the game view. Draw under the minimap and panels."""
+        for frame_num, frame in enumerate(video_frames):
+            players = player_tracks[frame_num]
+            for e in events:
+                if frame_num < self._start(e) or self._age(e, frame_num) > self.hold_s + self.fade_s:
+                    continue
+                if e["type"] == "pass":
+                    frame = self._draw_pass_arc(frame, e, frame_num, players)
+                elif e["type"] == "turnover" and frame_num >= e["catch"]:
+                    frame = self._draw_burst(frame, e["to"], frame_num, players, e, "STEAL", STEAL_COLOR)
+                elif e["type"] == "shot":
+                    frame = self._draw_shot(frame, e, frame_num, players, hoop_boxes[frame_num])
+                elif e["type"] == "rebound":
+                    frame = self._draw_burst(frame, e["player"], frame_num, players, e,
+                                             "OFF REBOUND" if e["offensive"] else "REBOUND",
+                                             self.team_colors.get(e["team"], (255, 255, 255)))
+            yield frame
+
+    def _draw_arc(self, frame, p, q, progress, alpha, color, label=None, label_point=None):
+        points = _arc(p, q)
+        shown = points[: max(2, int(round(progress * len(points))))].astype(np.int32)
+        overlay = frame.copy()
+        cv2.polylines(overlay, [shown], False, (0, 0, 0), 7, cv2.LINE_AA)          # dark outline for contrast
+        cv2.polylines(overlay, [shown], False, color, 4, cv2.LINE_AA)
+        if progress >= 1:
+            direction = shown[-1] - shown[-4]
+            direction = direction / max(np.linalg.norm(direction), 1e-6)
+            normal = np.array([-direction[1], direction[0]])
+            tip = shown[-1].astype(np.float32)
+            triangle = np.array([tip, tip - 16 * direction + 8 * normal, tip - 16 * direction - 8 * normal], np.int32)
+            cv2.fillConvexPoly(overlay, triangle, color, cv2.LINE_AA)
+            cv2.polylines(overlay, [triangle], True, (0, 0, 0), 2, cv2.LINE_AA)
+            if label:
+                mid = points[len(points) // 2] if label_point is None else label_point
+                _outlined_text(overlay, label, mid[0], mid[1] - 10, 0.55, (255, 255, 255))
+        else:
+            cv2.circle(overlay, tuple(int(v) for v in shown[-1]), 6, (255, 255, 255), cv2.FILLED, cv2.LINE_AA)
+        return _blend(frame, overlay, alpha)
+
+    def _progress(self, e, frame_num, end):
+        flight = max(end - self._start(e), 1)
+        return min(1.0, (frame_num - self._start(e)) / flight)
+
+    def _draw_pass_arc(self, frame, e, frame_num, players):
+        # Ends follow the players' boxes in this frame, so the arc moves with the camera
+        if e["from"] not in players or e["to"] not in players:
+            return frame
+        p, q = _chest(players[e["from"]]["bbox"]), _chest(players[e["to"]]["bbox"])
+        progress = self._progress(e, frame_num, e["catch"])
+        alpha = _fade(self._age(e, frame_num), self.hold_s, self.fade_s) if progress >= 1 else 1.0
+        label = f"PASS {e['length']:.1f} m" if e["length"] is not None else "PASS"
+        return self._draw_arc(frame, p, q, progress, alpha, self.team_colors.get(e["team"], (255, 255, 255)), label)
+
+    def _draw_shot(self, frame, e, frame_num, players, hoops):
+        if not hoops:
+            return frame
+        x1, y1, x2, y2 = hoops[0][:4]
+        rim = np.array([(x1 + x2) / 2, y1 + 0.3 * (y2 - y1)], dtype=np.float32)
+        progress = self._progress(e, frame_num, e["frame"])
+        alpha = _fade(self._age(e, frame_num), self.hold_s, self.fade_s) if progress >= 1 else 1.0
+        color = self.team_colors.get(e["team"], (255, 255, 255))
+        if e["shooter"] in players and frame_num <= e["frame"] + int((self.hold_s + self.fade_s) * self.fps):
+            kind = f"{e['points']}PT SHOT" if e["points"] else "SHOT"
+            frame = self._draw_arc(frame, _chest(players[e["shooter"]]["bbox"]), rim, progress, alpha, color, kind,
+                                   label_point=_chest(players[e["shooter"]]["bbox"]) - np.array([0, 25]))
+        if e["made"] and frame_num >= e["end"]:
+            # "+2" / "+3" rising out of the rim, with an expanding ring
+            age = (frame_num - e["end"]) / self.fps
+            a = _fade(age, self.hold_s + 0.4, self.fade_s)
+            overlay = frame.copy()
+            r = int((x2 - x1) * (0.8 + 1.5 * min(age, 0.6)))
+            center = (int(rim[0]), int(rim[1]))
+            cv2.circle(overlay, center, r, (0, 0, 0), 6, cv2.LINE_AA)
+            cv2.circle(overlay, center, r, SCORE_COLOR, 3, cv2.LINE_AA)
+            _outlined_text(overlay, f"+{e['points'] or 2}", rim[0], rim[1] - r - 8 - 30 * min(age, 0.6), 1.1, SCORE_COLOR, 3)
+            frame = _blend(frame, overlay, a)
+        return frame
+
+    def _draw_burst(self, frame, pid, frame_num, players, e, text, color):
+        if pid not in players:
+            return frame
+        x1, y1, x2, y2 = players[pid]["bbox"]
+        age = self._age(e, frame_num)
+        alpha = _fade(age, self.hold_s, self.fade_s)
+        center = (int((x1 + x2) / 2), int((y1 + y2) / 2))
+        base = int(0.6 * (y2 - y1))
+        overlay = frame.copy()
+        for k in range(2):           # two expanding rings around the player
+            r = int(base * (0.7 + 0.5 * ((age * 2 + 0.5 * k) % 1)))
+            cv2.circle(overlay, center, r, (0, 0, 0), 6, cv2.LINE_AA)
+            cv2.circle(overlay, center, r, color, 3, cv2.LINE_AA)
+        _outlined_text(overlay, text, center[0], y1 - 12, 0.8, color)
+        return _blend(frame, overlay, alpha)
+
+    # --- minimap --------------------------------------------------------------------------------
+
+    def minimap_lines(self, events, positions, num_frames):
+        """
+        Per frame, arrows to draw on the minimap: [(from xy, to xy, BGR, opacity)]. Passes go from
+        the passer's court position at the release to the receiver's at the catch; shots from the
+        shooter's position at the release to the nearer basket. For MinimapDrawer.draw.
+        """
+        lines = [[] for _ in range(num_frames)]
+        for e in events:
+            if e["type"] == "pass":
+                p, q = positions[e["release"]].get(e["from"]), positions[e["catch"]].get(e["to"])
+            elif e["type"] == "shot":
+                p = positions[e["release"]].get(e["shooter"]) if 0 <= e["release"] < num_frames else None
+                q = None if p is None else ((RIM_X, MID_Y) if p[0] < COURT_LENGTH / 2 else (COURT_LENGTH - RIM_X, MID_Y))
+            else:
+                continue
+            if p is None or q is None:
+                continue
+            color = SCORE_COLOR if e["type"] == "shot" and e["made"] else self.team_colors.get(e["team"], (255, 255, 255))
+            last = min(num_frames, event_frame(e) + int((self.hold_s + self.fade_s) * self.fps) + 1)
+            for f in range(self._start(e), last):
+                lines[f].append((p, q, color, _fade(self._age(e, f), self.hold_s, self.fade_s)))
+        return lines
+
+    # --- stats panel ----------------------------------------------------------------------------
+
+    def _event_text(self, e):
+        team_color = self.team_colors.get(e["team"], (255, 255, 255))
+        if e["type"] == "pass":
+            length = f"  {e['length']:.1f} m" if e["length"] is not None else ""
+            return f"PASS  {self._label(e['from'])} > {self._label(e['to'])}{length}", team_color
+        if e["type"] == "turnover":
+            return f"STEAL  {self._label(e['to'])} from {self._label(e['from'])}", STEAL_COLOR
+        if e["type"] == "shot":
+            kind = f"{e['points']}PT " if e["points"] else ""
+            if e["made"]:
+                return f"{kind}SCORE  {self._label(e['shooter'])}  +{e['points'] or 2}", SCORE_COLOR
+            return f"{kind}SHOT  {self._label(e['shooter'])}", team_color
+        return f"{'OFF' if e['offensive'] else 'DEF'} REBOUND  {self._label(e['player'])}", team_color
+
+    def _team_numbers(self, panel, x, y, values):
+        """Draw "a | b" with each team's value in its colour; returns the x after it."""
+        for team, text in zip((1, 2), values):
+            cv2.putText(panel, text, (x, y), FONT, 0.45, self.team_colors.get(team, (255, 255, 255)), 2, cv2.LINE_AA)
+            x += cv2.getTextSize(text, FONT, 0.45, 2)[0][0]
+            if team == 1:
+                cv2.putText(panel, "|", (x + 3, y), FONT, 0.4, (150, 150, 150), 1, cv2.LINE_AA)
+                x += 13
+        return x
+
+    def _panel(self, counts, latest, latest_alpha):
+        panel = np.full((self.height, self.width, 3), (40, 40, 40), np.uint8)
+        pad = 8
+        rows = [[("PASSES", [str(counts["pass"].get(t, 0)) for t in (1, 2)]),
+                 ("TURNOVERS", [str(counts["turnover"].get(t, 0)) for t in (1, 2)])],
+                [("FG", [f"{counts['made'].get(t, 0)}/{counts['shot'].get(t, 0)}" for t in (1, 2)]),
+                 ("PTS", [str(counts["points"].get(t, 0)) for t in (1, 2)]),
+                 ("REB", [str(counts["rebound"].get(t, 0)) for t in (1, 2)])]]
+        for r, row in enumerate(rows):
+            x, y = pad, 15 + 17 * r
+            for label, values in row:
+                cv2.putText(panel, label, (x, y), FONT, 0.38, (200, 200, 200), 1, cv2.LINE_AA)
+                x += cv2.getTextSize(label, FONT, 0.38, 1)[0][0] + 6
+                x = self._team_numbers(panel, x, y, values) + 16
+        if latest is not None and latest_alpha > 0:
+            text, color = self._event_text(latest)
+            line = panel.copy()
+            cv2.putText(line, text, (pad, self.height - 7), FONT, 0.45, color, 1, cv2.LINE_AA)
+            panel = cv2.addWeighted(line, latest_alpha, panel, 1 - latest_alpha, 0)
+        return panel
+
+    def draw_panel(self, video_frames, events, counts):
+        """The stats panel under the possession bar. counts: PassDetector.counts()."""
+        for frame_num, frame in enumerate(video_frames):
+            latest = None
+            for e in events:
+                if event_frame(e) <= frame_num:
+                    latest = e
+            alpha = _fade(self._age(latest, frame_num), self.banner_s, 0.5) if latest is not None else 0.0
+            panel = self._panel(counts[frame_num], latest, alpha)
+            x0 = (frame.shape[1] - self.width) // 2
+            region = frame[self.top:self.top + self.height, x0:x0 + self.width]
+            frame[self.top:self.top + self.height, x0:x0 + self.width] = cv2.addWeighted(panel, self.alpha, region, 1 - self.alpha, 0)
+            yield frame

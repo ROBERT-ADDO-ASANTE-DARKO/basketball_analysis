@@ -1,0 +1,173 @@
+# Player identity from jersey numbers
+
+Section 4 of [stats_roadmap.md](stats_roadmap.md). A track ID isn't a person:
+- the tracker swaps IDs when players cross (see [team_assignment.md](team_assignment.md))
+- a player who leaves the frame comes back under a new ID
+
+`main.py` now turns tracks into **players**: a team plus, where it can be read, a jersey number. Everything after that step (possession, speed and distance, the minimap, stats, heatmaps) is keyed by player instead of by track.
+
+The code is in `jersey_numbers/`:
+- `number_detector.py`: finds number boxes
+- `parseq_reader.py`: reads them with PARSeq (used by the pipeline)
+- `number_reader.py`: our own digit reader (kept for comparison, see below)
+- `player_identity.py`: splits, labels and merges tracks
+
+## Models
+
+The detector and our digit reader were trained on Modal by `training/train_jersey_numbers.ipynb` (functions in `training/modal_jersey_numbers.py`). The pipeline reads numbers with PARSeq, pretrained and used as-is (see "Reading numbers with PARSeq" below).
+
+| Model | Data | Test results |
+|---|---|---|
+| **Number detector** `models/jersey_number_detector.pt`: YOLO26s, one class, imgsz 1280 | `number` class of Roboflow `basketball-player-detection-3-ycjdo` v18: 464 / 96 / 94 broadcast frames, 3,944 number boxes | mAP50 0.98, mAP50-95 0.69, precision 0.93, recall 0.95 |
+| **Digit reader** `models/jersey_number_reader.pt`: ResNet18, 96×96 input (not used by the pipeline) | `basketball-jersey-numbers-class-s8khj` v3: 2,890 / 364 / 360 crops of 42 different numbers | 90.6% exact. At confidence ≥ 0.7: 98.2% correct, covering 76% of crops |
+| **PARSeq** (pipeline reader): scene-text recognizer, 32×128 input, output limited to digits | Pretrained by its authors on many fonts; not trained on our data | On our clips' crops: 90–97% exact. At confidence ≥ 0.9: 98.8% correct, covering 93% |
+
+**The reader predicts digits, not classes:** one or two digits, then each digit. A plain classifier could only output the 42 numbers in the dataset, while this one can read any number from 0 to 99.
+
+**Detection runs on full frames at 1280.** The detector was trained on 1080p frames scaled to 1280, so our 720p clips scaled to 1280 show numbers at the size it learned (about 18 px tall). It takes about 0.8 s per frame on CPU, and the boxes are cached in `stubs/<video>/number_boxes.pkl`.
+
+## Steps
+
+### 1. Read numbers and assign them to tracks
+
+`read_jersey_numbers()`:
+- A number box belongs to a track if its centre sits on the track's torso: inside the box, between 5% and 60% of its height from the top.
+- Boxes that fit no track, or more than one (overlapping players), are skipped.
+- **Crops get 10% margin** around the box. On video_2, compared with a tight crop, this gave 408 instead of 339 confident readings at the same 97% accuracy; 20–30% margins and square crops were worse.
+- Only readings with confidence ≥ 0.9 count (PARSeq; it was 0.7 with our digit reader).
+- Readings are cached in `stubs/<video>/number_readings_parseq.pkl`. They depend on the cached tracks, so delete this file if the tracks stub changes.
+
+### 2. Split tracks where they jump to another player
+
+**Team changes.** Each frame of a track gets a jersey team:
+- **The number crop's color counts for most.** Where a number was detected, the median color of the number crop is used, because it is always the jersey itself.
+- **The torso patch is used everywhere else.** It is often background: in video_2, a white player seen side-on by the sideline reads as navy because of the dark suits behind him, and his Mahalanobis distance to the navy team is as small as a real navy player's.
+
+The per-frame teams are smoothed (a centred majority over 0.5 s). Each run is relabelled by a vote in which number crops count 5×. Doubtful runs are then absorbed by their longer neighbour:
+- **Short:** under 0.5 s.
+- **Occlusion:** under 1 s between two runs of the same team, i.e. an opponent passing in front.
+- **Impure:** less than 75% of the weighted votes agree. Real swaps are 82–100% one color or backed by number crops. Opponents overlapping the torso patch for a while gave 67–68% with no number crop.
+
+**Exception: a run that reads its own number.** The occlusion and impure rules don't absorb a run whose confident readings show at least 3 times a number different from the readings on both sides of it. Then the box really sat on another player. In video_4, a red #5's track sat on white #9 for 0.8 s, and absorbing that stretch made a "red #9".
+- **Colour alone isn't enough evidence:** an opponent overlapping a number crop can tint it. Protecting runs on colour alone made a "red #35" out of white #35 with a red defender in front.
+- **Neighbours are compared near the boundary:** a long neighbouring run can show another number further away, after a later swap between teammates.
+
+An earlier attempt at splitting on jersey color alone was rejected (see [team_assignment.md](team_assignment.md)), because it split single players into up to 6 IDs. The number-crop colors and these three rules are what make it usable.
+
+**Number changes within a team.** The confident readings of each team run are segmented by a small dynamic program. Each segment costs 10 plus one per reading that disagrees with its number, and the cheapest segmentation wins. The penalty is high on purpose: misreadings can be confident and sustained. In video_3, white #18 is read as "11" (up to 0.93 confidence) and then "12" for about 1.5 s while blurred, and a low penalty split him into three players. A same-team swap therefore needs a long, consistent run of the new number to be split.
+
+### 3. Label each piece
+
+A piece is a stretch of one track showing one person. Its team is the team of its run. Its number is the best-supported confident reading, if that has at least 3 readings and at least half of the piece's readings.
+
+**Partial views count toward two-digit numbers.** A player seen side-on shows only one digit of a two-digit number, and PARSeq reads it correctly as that digit: video_1's #77 gave five "7"s and four "77"s. So a one-digit reading also supports a two-digit number containing that digit, but only if the two-digit number was read directly at least 3 times. With 2, a navy player showing only a "0", with an arm beside it, became "#10" from two stray readings. Number segmentation (step 2) treats partial views as agreeing too, so they never split a track.
+
+### 4. Merge pieces into players
+
+Pieces with the same team and number become one player, as long as they overlap by no more than 2 frames: two people on one team can't wear the same number at the same time. When pieces conflict, the piece with more readings keeps the number and the other becomes an unnumbered player.
+
+Pieces without a number each stay a player of their own. They aren't stitched by position, because swaps between nearby players would make wrong joins likely (as for [speed_and_distance.md](speed_and_distance.md)).
+
+### 5. Re-key
+
+- `player_tracks` is keyed by player ID.
+- `player_assignment` gives each player its piece's team. This replaces the rolling 15-vote team assignment, which lagged up to 1.5 s after a swap.
+
+## Output
+
+- **Labels:** `#12` for a player whose number was read, `P7` for one whose number wasn't. They appear on the ellipses, in the possession bar and summary, and in the stats table. Both teams can have a #12; the ellipse color tells them apart.
+- **Minimap:** dots show the number, or nothing for unnumbered players.
+- **Console:** a player list with each player's team, the tracks it was built from, and its time on screen.
+- **Stats CSV:** `player_id`, `number`, `team`, and `tracks` (the tracker IDs the player was built from), then the stats.
+
+## Results
+
+Checked by eye on contact sheets of each track's crops. With PARSeq as the reader:
+
+| Clip | Numbered players | Notes |
+|---|---|---|
+| video_1 (fast break) | #7, #17, #23, #77 (white); #2, #8 (dark, #8 the ball carrier) | 6 numbered, up from 3 with our digit reader. #77 is read only with the partial-view rule. |
+| video_2 | #1 (wrong: really #11), #2, #7, #12, #23 (white); #0, #11, #12, #20, #31 (navy) | 10 numbered, up from 8. Navy #31, navy #20 and white #23 are new. #0 joined across tracks 3, 10 and 11, and white #12 across tracks 5 and 8. |
+| video_3 | #7, #8, #15, #18 (white); #1, #2, #12, #13 (red) | 8 numbered, up from 7. #7 joined across tracks 4 and 13. Track 2 split correctly at its swap from red #13 to white #18. #8 is plausible but couldn't be confirmed by eye. |
+
+**Swaps that are now handled.** These tracks used to hand one player's stats to another:
+- video_2 track 5 (navy → white #12 → navy)
+- video_2 track 8 (white → navy → white)
+- video_3 track 2 (red #13 → white #18)
+
+**Team totals changed where the old team vote was wrong.** The old vote misread a white player's team over the dark background, and the per-piece team fixes that:
+- video_2: 43 / 64 m became 54 / 53 m
+- video_3: 91 / 80 m became 101 / 71 m
+
+See [player_stats.md](player_stats.md).
+
+## Limitations
+
+- **Many players stay unnumbered.** A number is readable only when the player faces the camera and isn't blurred. Unnumbered pieces aren't joined, so a player who leaves and comes back without a readable number is still two players.
+- **Faint numbers can lose a digit.** Video_2's white #11 has a faint front number. PARSeq reads it confidently as "1" five times, and only once as "11", so the player is labelled #1. A consistent misreading still merges pieces correctly but shows the wrong number.
+- **Torso color still fails with no number visible.** A thin, blurred dark-jersey player against the light floor reads as the light team: video_1 track 5 is split at 2.6 s into a team 1 and a team 2 piece, although it's one dark-jersey player. The old team vote had the same error.
+- **Same-team swaps are split only with strong number evidence:** about 10 more agreeing readings than mismatches. A quick swap between teammates without readable numbers is missed, as before.
+- **Split points are approximate** for number changes: halfway between the last reading of one number and the first of the next.
+- **CPU time:** number detection adds about 0.8 s per frame the first time, and PARSeq about 90 ms per number crop (1–3 minutes per clip). Both are cached afterwards.
+- **External code:** PARSeq's code and weights are downloaded from its authors' GitHub repository (`baudm/parseq`) by `torch.hub` on first use and run from the local cache afterwards. It needs `pytorch-lightning` and `nltk` (in `requirements.txt`).
+
+## Fine-tuning the reader on our clips
+
+**Status: tried, not adopted** (results below). On number crops from our clips that a person can read, the reader trained on Roboflow data alone gets 75% (video_1), 83% (video_2) and 88% (video_3) right. It reads only 40–71% of them with confidence ≥ 0.7. Most failures are a few players:
+- navy #20: 0 of 22
+- #31: 13 of 57
+- white #23 in video_2: 2 of 17
+- #18: 81 of 108
+
+- **Data:** `training/make_clip_crops.py` builds 1,081 labelled crops: 77 / 653 / 351 per clip, 20 player-numbers. Labels are frame ranges of tracks, checked by eye on contact sheets of every crop. Partial views (a box around only the "0" of #20), blur streaks and stretches nobody could read are left out.
+- **Training:** `training/finetune_jersey_reader.ipynb`, using the function `finetune_reader` in `training/modal_jersey_numbers.py`. It starts from the current reader and mixes the crops into the original training set at about 40% of each batch, with each (clip, number) group equally weighted. It runs 15 epochs at learning rate 1e-4.
+- **Measurement:** crops from a clip used in training would flatter the model. So three runs each leave one clip out and are measured on it, and a fourth run trained on all clips (`models/jersey_number_reader_ft.pt`).
+
+### Results
+
+Each clip is measured with the model that never saw it ("conf" = confidence ≥ 0.7):
+
+| Held-out clip | Accuracy | Right when confident | Confident coverage |
+|---|---|---|---|
+| video_1 | 75.3% → 71.4% | 100% → 96.8% | 40.3% → 40.3% |
+| video_2 | 83.3% → 82.5% | 99.6% → 96.1% | 70.8% → 74.4% |
+| video_3 | 88.6% → 88.6% | 96.8% → 98.2% | 63.0% → 63.2% |
+| original test split | 90.6% → 88.6–91.7% | 98.2% → 98.2–98.5% | 76.1% → 74.7–76.7% |
+
+**No gain on unseen clips, and the hard numbers got worse.** With video_2 held out, navy #20 went from never confident to confidently "30" (12 crops), and #31 from 13 of 57 right to 3, with 5 confident "34"s. Confident errors are the costly kind for identities: they create players with the wrong number.
+
+**Why:** the clips hold only 20 player-numbers, mostly one or two players per font. The model learns those particular jerseys, not the digits, so the gain doesn't carry over to other players. The failures in each clip are specific fonts and colors (the navy Timberwolves digits) that the other clips don't contain.
+
+**Decision:** not adopted. The model trained on all three clips would score well on these same clips, but only because it has seen these exact jerseys, so that score says nothing about new footage. It's kept for reference only.
+
+**What would help instead:** far more varied crops from many games and teams, or a recognizer pretrained on many fonts. The second one worked; see the next section.
+
+## Reading numbers with PARSeq
+
+PARSeq (Bautista and Atienza, ECCV 2022) is a scene-text recognizer pretrained on many fonts. Published jersey-number pipelines use it. It's used zero-shot, without training on our data, so there is no risk of it having seen our jerseys. `training/eval_parseq.py` compares it with our digit reader on the same hand-labelled crops.
+
+- **Digits only:** its output is limited to digits and end-of-text. Unrestricted, it reads "0" as the letter "O" and gets only 26 of 68 of video_2's #0 right.
+- **Input:** crops are stretched to its 32×128 input. Padding them to that shape instead was much worse: 67–86% exact instead of 96%.
+
+| Clip | Our reader: exact | PARSeq digits: exact | PARSeq digits at conf ≥ 0.9: right / coverage |
+|---|---|---|---|
+| video_1 | 75.3% | 89.6% | — |
+| video_2 | 83.3% | 96.8% | — |
+| video_3 | 88.3% | 96.9% | — |
+| all clips | | 96.3% | 98.8% / 92.9% |
+| Roboflow test split | 88.3% | 79.7% | |
+
+The hard numbers are fixed:
+- navy #20: 0 → 21 of 22
+- #31: 13 → 57 of 57
+- white #23: 2 → 15 of 17
+- #18: 81 → 106 of 108
+
+PARSeq does worse on the Roboflow test split. Those crops are stretched 224×224 squares from other footage; our reader was trained on that data, and it isn't what the pipeline sees.
+
+Most of PARSeq's confident errors drop a digit ("11" → "1", "77" → "7"), often on partial views, which is why the partial-view rule above exists. The confidence threshold is 0.9 rather than 0.7:
+
+| Threshold | 0.5 | 0.7 | 0.8 | 0.9 | 0.95 |
+|---|---|---|---|---|---|
+| Right when confident | 97.0% | 97.6% | 98.1% | 98.8% | 99.5% |
+| Coverage | 99.2% | 96.9% | 95.0% | 92.9% | 89.5% |

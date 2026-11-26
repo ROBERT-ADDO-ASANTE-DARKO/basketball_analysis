@@ -1,0 +1,255 @@
+import argparse
+import os
+
+from utils import read_video, save_video, get_video_fps, save_stub
+from tracking import HoopDetector, PlayerTracker, BallTracker, RefereeDetector, RefereeTracker, find_referee_tracks, stitch_tracks
+from drawers import EventsDrawer, PlayerTracksDrawer, BallTracksDrawer, RefereeTracksDrawer, SpeedAndDistanceDrawer, MinimapDrawer, positions_by_frame, PossessionDrawer
+from team_assigner import TeamAssigner
+from speed_and_distance import SpeedAndDistanceEstimator
+from ball_possession import BallPossessionDetector
+from stats import PlayerStatsCalculator, draw_team_heatmaps, print_stats, write_stats_csv
+from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
+from events import PassDetector, ShotDetector, add_event_stats, event_frame, find_touches
+from court_keypoints import CourtKeypointDetector, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
+
+def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
+    # Stubs are cached per input video (and per stretch of it) so runs never share cached results
+    fps = get_video_fps(input_video_path)
+    stub_dir = os.path.join("stubs", segment_name(input_video_path, start_s, duration_s))
+
+    # Read video: frames are decoded from disk on demand, not held in memory
+    start = int(round(start_s * fps))
+    end = start + int(round(duration_s * fps)) if duration_s else None
+    video_frames = read_video(input_video_path, start, end)
+    print(f"Analysing {len(video_frames)} frames ({len(video_frames) / fps:.1f} s) from {start / fps:.1f} s")
+
+    # Initialize Tracker
+    player_tracker = PlayerTracker("models/model.pt")
+    ball_tracker = BallTracker("models/model.pt")
+
+    # Get object tracks
+    player_tracks = player_tracker.get_object_tracks(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "player_tracks.pkl"))
+    # Map each frame onto the court and drop tracks of people who are off it (crowd, bench, crew)
+    court_keypoint_detector = CourtKeypointDetector("models/court_keypoints.pt")
+    court_keypoints = court_keypoint_detector.get_court_keypoints(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "court_keypoints.pkl"))
+    court_homographies = get_court_homographies(court_keypoints, video_frames[0].shape)
+
+    # Ball: keep several candidates per frame, drop ones that stay still in the world (a bottle by
+    # the baseline, a ball lying out of bounds, a spot in the crowd; camera motion compensated with
+    # the court homographies), pick the best path through the rest, then fill short gaps
+    ball_candidates = ball_tracker.get_ball_candidates(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "ball_candidates.pkl"))
+    ball_tracks = ball_tracker.select_ball(ball_tracker.remove_static_candidates(ball_candidates, player_tracks, court_homographies), player_tracks)
+    ball_detected = [1 in frame for frame in ball_tracks]   # real detections, before gaps are filled
+    ball_conf = [frame[1]["conf"] if 1 in frame else 0.0 for frame in ball_tracks]
+    ball_tracks = ball_tracker.interpolate_ball_positions(ball_tracks)
+
+    off_court = find_off_court_tracks(player_tracks, court_homographies)
+    if off_court:
+        print("Removing off-court tracks:", ", ".join(f"{tid} ({fraction:.0%} on court)" for tid, fraction in sorted(off_court.items())))
+    player_tracks = filter_tracks(player_tracks, off_court)
+
+    # Drop referees the detector boxed as Player: tracks that sit on a Ref detection in most frames
+    referee_detector = RefereeDetector("models/model.pt")
+    referee_boxes = referee_detector.get_referee_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "referee_boxes.pkl"))
+    referees = find_referee_tracks(player_tracks, referee_boxes)
+    if referees:
+        print("Removing referee tracks:", ", ".join(f"{tid} ({fraction:.0%} of frames on a Ref box)" for tid, fraction in sorted(referees.items())))
+    player_tracks = filter_tracks(player_tracks, referees)
+
+    # Track the referees themselves from the same Ref boxes, dropping any off the court (staff)
+    referee_tracks = RefereeTracker().get_object_tracks(referee_boxes)
+    off_court_referees = find_off_court_tracks(referee_tracks, court_homographies)
+    if off_court_referees:
+        print("Removing off-court referee tracks:", ", ".join(f"R{tid} ({fraction:.0%} on court)" for tid, fraction in sorted(off_court_referees.items())))
+    referee_tracks = filter_tracks(referee_tracks, off_court_referees)
+    # A referee who leaves the frame comes back under a new ID; join the pieces by court position
+    referee_tracks, referee_ids = stitch_tracks(referee_tracks, court_positions(referee_tracks, court_homographies), fps)
+    joined = {}
+    for old, new in sorted(referee_ids.items()):
+        joined.setdefault(new, []).append(old)
+    print("Referee tracks:", ", ".join(f"R{new} = " + " + ".join(f"#{o}" for o in olds) for new, olds in sorted(joined.items())))
+
+    # Drop people at the court edge whose shirt matches neither team (bench players standing at
+    # the sideline, in warm-ups). Only edge tracks are checked: a real player's color can look off
+    # too (blur, a crop that misses the torso), but bench players stand at the edge.
+    team_assigner = TeamAssigner()
+    team_assigner.fit_team_colors(video_frames, player_tracks)
+    edge_tracks = find_edge_tracks(player_tracks, court_homographies)
+    non_team = team_assigner.find_non_team_tracks(video_frames, player_tracks, edge_tracks)
+    if non_team:
+        print("Removing tracks matching neither team:", ", ".join(f"{tid} (distance {d:.1f})" for tid, d in sorted(non_team.items())))
+    player_tracks = filter_tracks(player_tracks, non_team)
+    team_assigner.fit_team_colors(video_frames, player_tracks)   # refit without the removed tracks
+
+    # Stable player identities: split tracks where they jump to another player (the jersey team or
+    # the jersey number changes), then join the pieces that show the same team and number. From
+    # here on player_tracks is keyed by player ID, and each player has one team.
+    number_detector = JerseyNumberDetector("models/jersey_number_detector.pt")
+    number_boxes = number_detector.get_number_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "number_boxes.pkl"))
+    # Numbers are read by PARSeq (zero-shot, digits only), which reads our clips far better than the
+    # reader trained on Roboflow crops; its readings count from confidence 0.9 (docs/player_identity.md)
+    readings = read_jersey_numbers(video_frames, player_tracks, number_boxes, ParseqNumberReader(),
+                                   read_from_stub=True, stub_path=os.path.join(stub_dir, "number_readings_parseq.pkl"))
+    player_tracks, players, player_assignment, _ = PlayerIdentifier(fps, min_conf=0.9).identify(video_frames, player_tracks, readings, team_assigner)
+    labels = player_labels(players)
+    # Saved for scoring against ground truth (training/eval_sportsmot.py); not read back by the pipeline
+    save_stub(os.path.join(stub_dir, "player_tracks_identified.pkl"), {"tracks": player_tracks, "players": players})
+    print_identities(players, labels, player_tracks, fps)
+
+    # Ball possession, first pass: the player nearest the ball in each frame (cleaned up below,
+    # once court positions are known)
+    possession_detector = BallPossessionDetector()
+    player_teams = {pid: info["team"] for pid, info in players.items()}
+    holders = possession_detector.detect(player_tracks, ball_tracks, ball_detected, player_teams)
+
+    # Speed and distance covered per player, from foot positions on the court. Only frames with
+    # their own homography fit are used (max_hold=0): a held one drifts during camera pans.
+    fresh_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, max_hold=0)
+    speed_estimator = SpeedAndDistanceEstimator(fps)
+    speed_and_distance = speed_estimator.estimate(court_positions(player_tracks, fresh_homographies), player_tracks)
+
+    # Court positions for the minimap: smoothed where available, else the raw foot position
+    referee_estimates = speed_estimator.estimate(court_positions(referee_tracks, fresh_homographies), referee_tracks)
+    player_positions = positions_by_frame(speed_and_distance, court_positions(player_tracks, court_homographies), len(video_frames))
+
+    # Possession, cleaned (events/pass_detector.py, docs/events.md):
+    # - quick catch-and-pass touches, too short for a holder, are added (the ball turns sharply at a
+    #   player's hands)
+    # - "possessions" where the ball was mostly unseen, and fly-bys (the ball passing opponents'
+    #   boxes), are dropped
+    # - each holder's team comes from the player identity, not the jersey in that frame
+    hoop_boxes = HoopDetector("models/model.pt").get_hoop_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "hoop_boxes.pkl"))
+    touches = find_touches(ball_tracks, ball_detected, player_tracks, hoop_boxes)
+    pass_detector = PassDetector(fps)
+    raw_holders = holders
+    stretches = pass_detector.holder_stretches(raw_holders, player_teams, player_positions, touches, ball_conf)
+
+    # Shots (the ball near the hoop), makes and rebounds, then passes and turnovers from the order of
+    # ball holders; a change of holder across a shot is a rebound or an inbound, not a turnover
+    shots = ShotDetector(fps).detect(ball_tracks, ball_detected, hoop_boxes, stretches, player_positions)
+    events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf),
+                    key=event_frame)
+
+    # The holder in each frame from the cleaned stretches, without a shot rising past another
+    # player's box; team possession and each team's share follow from it
+    ignore = {k for e in shots for k in e.get("ignore", [])}
+    holders = [None] * len(video_frames)
+    for st in stretches:
+        if (st["holder"], st["start"]) not in ignore:
+            holders[st["start"]:st["end"]] = [st["holder"]] * (st["end"] - st["start"])
+    holder_teams = [player_teams.get(h) if h is not None else None for h in holders]
+    team_possession = possession_detector.team_possession(holder_teams)
+    possession_shares = possession_detector.possession_share(team_possession)
+    print_possession_summary(holders, holder_teams, possession_shares[-1], fps, labels)
+    print_events(events, labels, fps)
+    referee_positions = positions_by_frame(referee_estimates, court_positions(referee_tracks, court_homographies), len(video_frames))
+
+    # Draw player, referee and ball tracks on video frames
+    player_tracks_drawer = PlayerTracksDrawer()
+    referee_tracks_drawer = RefereeTracksDrawer()
+    ball_tracks_drawer = BallTracksDrawer()
+    output_video_frames = player_tracks_drawer.draw(video_frames, player_tracks, player_assignment, labels)
+    output_video_frames = referee_tracks_drawer.draw(output_video_frames, referee_tracks)
+    output_video_frames = SpeedAndDistanceDrawer().draw(output_video_frames, player_tracks, speed_and_distance)
+
+    # Minimap in this court's own colors, sampled from the video (players and referees masked out)
+    occluders = [[p["bbox"] for p in players.values()] + [r["bbox"] for r in refs.values()]
+                 for players, refs in zip(player_tracks, referee_tracks)]
+    court_colors = sample_court_colors(video_frames, fresh_homographies, occluders)
+    minimap_drawer = MinimapDrawer(player_tracks_drawer.team_colors, player_tracks_drawer.default_color, court_colors)
+    # Player and team stats: a table in the console, a CSV and team heatmaps next to the video
+    player_stats, team_stats = PlayerStatsCalculator(fps).compute(player_tracks, player_assignment, speed_and_distance,
+                                                                  player_positions, holders, holder_teams)
+    add_event_stats(player_stats, team_stats, events)
+    print_stats(player_stats, team_stats, labels=labels)
+    output_base = os.path.splitext(output_video_path)[0]
+    write_stats_csv(player_stats, output_base + "_stats.csv", players)
+    draw_team_heatmaps(player_positions, player_assignment, court_colors, player_tracks_drawer.team_colors, output_base + "_heatmaps.png")
+
+    possession_drawer = PossessionDrawer(player_tracks_drawer.team_colors, minimap_drawer.width, minimap_drawer.top + minimap_drawer.height, labels=labels)
+    events_drawer = EventsDrawer(player_tracks_drawer.team_colors, fps, minimap_drawer.width,
+                                 possession_drawer.top + possession_drawer.height, labels=labels)
+
+    # Markers in the game view (ball, ball holder) go under the minimap and the possession bar
+    output_video_frames = ball_tracks_drawer.draw(output_video_frames, ball_tracks)
+    output_video_frames = possession_drawer.draw_holder_markers(output_video_frames, player_tracks, holders)
+    output_video_frames = events_drawer.draw_game(output_video_frames, events, player_tracks, hoop_boxes)   # arcs, bursts
+    # Minimap dots show the jersey number when it was read (no room for more than two characters)
+    output_video_frames = minimap_drawer.draw(output_video_frames, player_positions, player_assignment, referee_positions,
+                                              {pid: info["number"] or "" for pid, info in players.items()},
+                                              events_drawer.minimap_lines(events, player_positions, len(video_frames)))
+    output_video_frames = possession_drawer.draw(output_video_frames, holders, holder_teams, team_possession, possession_shares)
+    output_video_frames = events_drawer.draw_panel(output_video_frames, events, pass_detector.counts(events, len(video_frames)))
+
+    # Save video
+    save_video(output_video_frames, output_video_path, fps)
+
+def print_identities(players, labels, player_tracks, fps):
+    """Each player: label, team, the tracker IDs it was built from, and when it's on screen."""
+    print("Players (from jersey colors and numbers):")
+    frames = {}
+    for frame_num, tracks in enumerate(player_tracks):
+        for pid in tracks:
+            frames.setdefault(pid, []).append(frame_num)
+    for pid in sorted(players, key=lambda p: (players[p]["number"] is None, players[p]["team"] or 0, labels[p])):
+        info, f = players[pid], frames[pid]
+        print(f"  {labels[pid]:>4}  Team {info['team']}  tracks {', '.join(map(str, info['tracks']))}  "
+              f"{f[0] / fps:.1f}-{(f[-1] + 1) / fps:.1f} s ({len(f) / fps:.1f} s on screen)")
+
+
+def print_events(events, labels, fps):
+    """Each shot, rebound, pass and turnover, in order."""
+    name = lambda pid: labels.get(pid, pid)
+    print("Shots, rebounds, passes and turnovers:")
+    for e in events:
+        if e["type"] == "shot":
+            result = "made" if e["made"] else "missed or not seen going in"
+            kind = f"{e['points']}-point " if e["points"] else ""
+            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {name(e['shooter'])} (Team {e['team']}), {result}")
+        elif e["type"] == "rebound":
+            print(f"  {e['frame'] / fps:5.1f} s        {'offensive' if e['offensive'] else 'defensive'} rebound by {name(e['player'])} (Team {e['team']})")
+        else:
+            length = f", {e['length']:.1f} m" if e["length"] is not None else ""
+            if e["type"] == "pass":
+                what = f"pass {name(e['from'])} -> {name(e['to'])} (Team {e['team']}{length})"
+            else:
+                what = f"turnover by {name(e['from'])} (Team {e['team']}), stolen by {name(e['to'])}"
+            print(f"  {e['release'] / fps:5.1f}-{e['catch'] / fps:5.1f} s  {what}")
+    if not events:
+        print("  none")
+
+def print_possession_summary(holders, holder_teams, final_share, fps, labels=None):
+    """Each stretch of possession (who, team, when), then each team's share over the clip."""
+    labels = labels or {}
+    print("Ball possession:")
+    start = 0
+    for i in range(1, len(holders) + 1):
+        if i < len(holders) and holders[i] == holders[start]:
+            continue
+        who = f"player {labels.get(holders[start], holders[start])} (Team {holder_teams[start]})" if holders[start] is not None else "nobody (loose, in the air, or not detected)"
+        print(f"  {start / fps:5.1f}-{i / fps:5.1f} s  {who}")
+        start = i
+    if final_share[1] is not None:
+        print(f"  Team possession: Team 1 {final_share[1]:.0%}, Team 2 {final_share[2]:.0%}")
+
+
+def segment_name(input_video_path, start_s=0.0, duration_s=None):
+    """video_4 for the whole clip, video_4_30-40s for a stretch of it."""
+    name = os.path.splitext(os.path.basename(input_video_path))[0]
+    if start_s or duration_s:
+        end = f"{start_s + duration_s:g}" if duration_s else "end"
+        name += f"_{start_s:g}-{end}s"
+    return name
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Basketball video analysis")
+    parser.add_argument("input_video", nargs="?", default="input_videos/video_1.mp4")
+    parser.add_argument("--output", help="Output video path (default: output_videos/<input name>_output.avi)")
+    parser.add_argument("--start", type=float, default=0.0, help="Analyse from this many seconds into the video")
+    parser.add_argument("--duration", type=float, help="Analyse only this many seconds (default: to the end)")
+    args = parser.parse_args()
+
+    name = segment_name(args.input_video, args.start, args.duration)
+    output_path = args.output or os.path.join("output_videos", f"{name}_output.avi")
+    main(args.input_video, output_path, args.start, args.duration)
