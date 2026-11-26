@@ -51,7 +51,8 @@ Checked on contact sheets: the new frames are mostly the real ball (dribbles, in
 - **Shooter:** the last holder before the attempt.
 - **Make:** within the attempt, the ball is seen above the rim and later below it, inside the rim's width.
 - **Who inbounds after a make:** the other team. If the shooter's own team has the ball next (within 8 s), the shooter is wrong: in a crowded drive the ball sat in a defender's box. The make goes to the last holder from the other team, and the defenders' touches since then aren't possessions (video_4 at 55–57 s: red defenders "held" white #21's layup, which first read as a steal, a pass and a red basket).
-- **2 or 3 points:** the shooter's court position when last holding the ball, against the three-point line (NBA geometry; see [video_4_test.md](video_4_test.md)).
+- **Shot position, 2 or 3 points:** the shooter's court position just before the shot, at most 0.5 s before the ball reaches the hoop and not before their last hold. This is checked against the three-point line (NBA geometry; see [video_4_test.md](video_4_test.md)). The last hold alone can be stale: in a contested drive the defenders' touches are discarded, and the shooter's last clean hold may be at the start of the drive.
+- **Assist:** a made shot is assisted by the latest pass to the shooter, if the shooter caught it at most 3 s before the shot and nothing else happened to the ball in between: no other pass or turnover (`events/assists.py`).
 - **Rebound:** after a shot that isn't a make, the first holder within 3 s; offensive for the shooter's team, defensive for the other.
 
 ## Passes and turnovers
@@ -72,9 +73,10 @@ For each change of holder in the cleaned stretches:
 - **Shot arc:** from the shooter to the hoop, labelled "2PT SHOT" or "3PT SHOT". On a make, a green "+2" or "+3" rises out of an expanding ring at the rim.
 - **Bursts:** gold "STEAL" rings on the player who took the ball; "REBOUND" or "OFF REBOUND" rings on the rebounder.
 - **Minimap:** passes as arrows between court positions, shots as arrows to the basket (green when made).
+- **Shot chart:** `output_videos/<clip>_output_shot_chart.png` has every shot at the shooter's position, in team colours. A make is a filled circle and a miss (or a make not seen going in) a cross, labelled with the shooter and any assist. Each team's field goals and points are underneath. The minimap keeps the same markers from each shot onward, a live shot chart during the video.
 - **Panel** under the possession bar, with each team in its colour:
   - passes and turnovers
-  - field goals made/attempted, points and rebounds
+  - field goals made/attempted, points, rebounds and assists
   - the latest event ("PASS #8 > #18 6.9 m", "2PT SCORE #21 +2", "STEAL #8 from #2")
 
 ## Stats
@@ -82,7 +84,7 @@ For each change of holder in the cleaned stretches:
 Per player and per team, in the console table, the stats CSV and the team summary:
 - passes, passes received, pass distance
 - turnovers, steals
-- shots, makes, points, three-point attempts and makes
+- shots, makes, points, three-point attempts and makes, assists
 - offensive and defensive rebounds
 
 ## Results
@@ -111,4 +113,5 @@ Checked by eye, frame by frame, around every event and every change of holder:
 - **Out-of-bounds passes** aren't detected. The ball's court position can't be measured while it's in the air, and a pass that goes out without a catch leaves no holder change to detect.
 - **Unnumbered players:** events by unnumbered players count for that piece of a player (P labels); see [player_identity.md](player_identity.md).
 - **Crowd look-alikes:** while the real ball is undetected, the ball marker can sit on a spot in the crowd for a moment. Possession isn't affected.
-- **Not yet built:** assists (a pass shortly before the receiver's made shot) and a shot chart.
+- **Assists are untested on real footage:** none of the test clips has an assisted basket (both makes are unassisted), so the rule is checked only on synthetic event sequences.
+- **Shot positions depend on identity:** in video_4 at 55–56 s the tracker's "#21" box moved to another player during the collision on the drive. The make is still credited to #21, through the inbound rule, but the chart places it where that other player was, near the arc instead of at the rim.

@@ -7,9 +7,9 @@ from drawers import EventsDrawer, PlayerTracksDrawer, BallTracksDrawer, RefereeT
 from team_assigner import TeamAssigner
 from speed_and_distance import SpeedAndDistanceEstimator
 from ball_possession import BallPossessionDetector
-from stats import PlayerStatsCalculator, draw_team_heatmaps, print_stats, write_stats_csv
+from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, print_stats, write_stats_csv
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
-from events import PassDetector, ShotDetector, add_event_stats, event_frame, find_touches
+from events import PassDetector, ShotDetector, add_event_stats, event_frame, find_assists, find_touches
 from court_keypoints import CourtKeypointDetector, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
 def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
@@ -129,6 +129,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     shots = ShotDetector(fps).detect(ball_tracks, ball_detected, hoop_boxes, stretches, player_positions)
     events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf),
                     key=event_frame)
+    find_assists(events, fps)          # a pass that leads directly to a made basket
 
     # The holder in each frame from the cleaned stretches, without a shot rising past another
     # player's box; team possession and each team's share follow from it
@@ -165,6 +166,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     output_base = os.path.splitext(output_video_path)[0]
     write_stats_csv(player_stats, output_base + "_stats.csv", players)
     draw_team_heatmaps(player_positions, player_assignment, court_colors, player_tracks_drawer.team_colors, output_base + "_heatmaps.png")
+    draw_shot_chart(events, court_colors, player_tracks_drawer.team_colors, labels, output_base + "_shot_chart.png")
 
     possession_drawer = PossessionDrawer(player_tracks_drawer.team_colors, minimap_drawer.width, minimap_drawer.top + minimap_drawer.height, labels=labels)
     events_drawer = EventsDrawer(player_tracks_drawer.team_colors, fps, minimap_drawer.width,
@@ -177,7 +179,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     # Minimap dots show the jersey number when it was read (no room for more than two characters)
     output_video_frames = minimap_drawer.draw(output_video_frames, player_positions, player_assignment, referee_positions,
                                               {pid: info["number"] or "" for pid, info in players.items()},
-                                              events_drawer.minimap_lines(events, player_positions, len(video_frames)))
+                                              events_drawer.minimap_lines(events, player_positions, len(video_frames)),
+                                              events_drawer.shot_marks(events, len(video_frames)))
     output_video_frames = possession_drawer.draw(output_video_frames, holders, holder_teams, team_possession, possession_shares)
     output_video_frames = events_drawer.draw_panel(output_video_frames, events, pass_detector.counts(events, len(video_frames)))
 
@@ -205,7 +208,8 @@ def print_events(events, labels, fps):
         if e["type"] == "shot":
             result = "made" if e["made"] else "missed or not seen going in"
             kind = f"{e['points']}-point " if e["points"] else ""
-            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {name(e['shooter'])} (Team {e['team']}), {result}")
+            assist = f", assist by {name(e['assist'])}" if e.get("assist") is not None else ""
+            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {name(e['shooter'])} (Team {e['team']}), {result}{assist}")
         elif e["type"] == "rebound":
             print(f"  {e['frame'] / fps:5.1f} s        {'offensive' if e['offensive'] else 'defensive'} rebound by {name(e['player'])} (Team {e['team']})")
         else:

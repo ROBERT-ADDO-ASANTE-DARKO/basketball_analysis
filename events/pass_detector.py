@@ -196,9 +196,10 @@ class PassDetector:
     def counts(events, num_frames):
         """
         Running totals per frame, {kind: {team: n}} for "pass", "turnover", "shot", "made",
-        "points" and "rebound", counted when the event happens (the catch for passes and turnovers).
+        "points", "rebound" and "assist", counted when the event happens (the catch for passes and
+        turnovers).
         """
-        totals = {k: {1: 0, 2: 0} for k in ("pass", "turnover", "shot", "made", "points", "rebound")}
+        totals = {k: {1: 0, 2: 0} for k in ("pass", "turnover", "shot", "made", "points", "rebound", "assist")}
         by_frame = {}
         for e in events:
             by_frame.setdefault(event_frame(e), []).append(e)
@@ -210,6 +211,8 @@ class PassDetector:
                 if e["type"] == "shot" and e["made"]:
                     totals["made"][team] = totals["made"].get(team, 0) + 1
                     totals["points"][team] = totals["points"].get(team, 0) + (e["points"] or 2)
+                    if e.get("assist") is not None:
+                        totals["assist"][team] = totals["assist"].get(team, 0) + 1
             running.append({k: dict(v) for k, v in totals.items()})
         return running
 
@@ -285,11 +288,11 @@ def event_frame(e):
 def add_event_stats(player_stats, team_stats, events):
     """
     Add event counts to the per-player and per-team stats: passes, passes received, pass distance,
-    turnovers, steals, shots, makes, points, three-point attempts and makes, and offensive and
-    defensive rebounds.
+    turnovers, steals, shots, makes, points, three-point attempts and makes, offensive and
+    defensive rebounds, and assists (events.find_assists).
     """
     keys = ("passes", "passes_received", "pass_distance", "turnovers", "steals", "shots", "makes", "points",
-            "threes", "threes_made", "offensive_rebounds", "defensive_rebounds")
+            "threes", "threes_made", "offensive_rebounds", "defensive_rebounds", "assists")
     for s in list(player_stats.values()) + list(team_stats.values()):
         s.update({k: 0.0 if k == "pass_distance" else 0 for k in keys})
 
@@ -314,6 +317,8 @@ def add_event_stats(player_stats, team_stats, events):
                 add(who, "threes")
             if e["made"]:
                 add(who, "makes")
+                if e.get("assist") is not None:
+                    add([player_stats.get(e["assist"]), team], "assists")
                 add(who, "points", e["points"] or 2)
                 if e["points"] == 3:
                     add(who, "threes_made")

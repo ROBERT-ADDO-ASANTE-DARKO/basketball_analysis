@@ -12,6 +12,7 @@ import numpy as np
 
 sys.path.append("../")
 from court_keypoints import COURT_LENGTH, COURT_WIDTH, court_lines, court_regions
+from .utils import draw_shot_marker
 
 
 def positions_by_frame(estimates, raw_positions, num_frames):
@@ -121,12 +122,14 @@ class MinimapDrawer:
         cv2.arrowedLine(overlay, a, b, color, 2, cv2.LINE_AA, tipLength=0.25)
         return cv2.addWeighted(overlay, opacity, panel, 1 - opacity, 0)
 
-    def draw(self, video_frames, player_positions, player_assignment, referee_positions, labels=None, pass_lines=None):
+    def draw(self, video_frames, player_positions, player_assignment, referee_positions, labels=None, pass_lines=None,
+             shot_marks=None):
         """
         player_positions / referee_positions: from positions_by_frame().
         labels: {player ID: text in the dot}, e.g. the jersey number, or "" for none. Without
         labels, dots show the player ID.
         pass_lines: per frame [(from xy, to xy, BGR, opacity)] (EventsDrawer.minimap_lines), drawn under the dots.
+        shot_marks: per frame [(xy, BGR, made)] (EventsDrawer.shot_marks): the shots so far, a live shot chart.
         """
         for frame_num, frame in enumerate(video_frames):
             frame = frame.copy()
@@ -135,6 +138,8 @@ class MinimapDrawer:
                 if opacity > 0:
                     panel = self._draw_pass(panel, p, q, color, opacity)
 
+            for xy, color, made in (shot_marks[frame_num] if shot_marks is not None else []):
+                draw_shot_marker(panel, self._to_px(xy), color, made, radius=4)
             for track_id, xy in referee_positions[frame_num].items():
                 self._draw_dot(panel, xy, self.REFEREE_COLOR, f"R{track_id}")
             teams = player_assignment[frame_num]

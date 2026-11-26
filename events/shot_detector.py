@@ -8,7 +8,8 @@ turnover). See docs/events.md.
   Frames within 0.5 s of each other form one attempt.
 - shooter: the last player to hold the ball before the attempt
 - make: within the attempt, the ball is seen above the rim and later below it, inside the rim's width
-- 2 or 3 points: the shooter's court position when last holding the ball, against the three-point line
+- 2 or 3 points: the shooter's court position just before the shot (at most 0.5 s before the ball
+  reaches the hoop, and not before the last hold), against the three-point line
 - rebound: after a shot that isn't a make, the first player to hold the ball within rebound_s:
   offensive for the shooter's team, defensive for the other
 """
@@ -29,8 +30,9 @@ def is_three(xy):
 
 
 class ShotDetector:
-    def __init__(self, fps, join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0):
+    def __init__(self, fps, join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0, max_flight_s=0.5):
         self.fps = fps
+        self.max_flight = int(round(max_flight_s * fps))
         self.inbound = int(round(inbound_s * fps))
         self.max_flyby = int(round(max_flyby_s * fps))
         self.join = int(round(join_s * fps))
@@ -126,10 +128,20 @@ class ShotDetector:
                         ignore += [(s["holder"], s["start"]) for s in before[k + 1:] if s["team"] == shooter["team"]]
                         shooter = before[k]
             release = min(shooter["end"] - 1, a["start"])
-            xy = positions[release].get(shooter["holder"]) if 0 <= release < len(positions) else None
+            # Where the shot was taken from: the shooter's position at most max_flight before the ball
+            # reaches the hoop. The release frame alone can be stale: in a contested drive, the
+            # defenders' touches are discarded and the shooter's last clean hold was at the start of
+            # the drive (video_4: #21 scored at the rim, but her last hold was near the arc).
+            spot = max(release, a["start"] - self.max_flight)
+            xy = None
+            for f in range(min(spot, len(positions) - 1), release - 1, -1):
+                xy = positions[f].get(shooter["holder"])
+                if xy is not None:
+                    break
             points = (3 if is_three(xy) else 2) if xy is not None else None
             events.append({"type": "shot", "frame": a["start"], "end": a["end"], "shooter": shooter["holder"],
-                           "team": shooter["team"], "made": made, "points": points, "release": release, "ignore": ignore})
+                           "team": shooter["team"], "made": made, "points": points, "release": release, "ignore": ignore,
+                           "xy": None if xy is None else (float(xy[0]), float(xy[1]))})
             if not made:
                 after = [s for s in stretches if (s["holder"], s["start"]) not in ignore and s["start"] > a["end"]
                          and s["end"] - s["start"] >= self.max_flyby // 2 and s["start"] - a["end"] <= self.rebound

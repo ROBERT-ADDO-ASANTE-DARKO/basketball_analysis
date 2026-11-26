@@ -37,7 +37,7 @@ Everything builds on what the pipeline already produces per frame:
 
 ## 3. Shots and scoring
 
-**Status: partly done** (see [events.md](events.md)): shot attempts, makes, 2 or 3 points, field goal %, points and rebounds. **Pending:** assists, the shot chart, and a league option for the three-point line (see section 5).
+**Status: done** (see [events.md](events.md)): shot attempts, makes, 2 or 3 points, field goal %, points, rebounds, assists and the shot chart (an image per clip, and live on the minimap). **Pending:** a league option for the three-point line (section 5). Assists are untested on real footage, because no test clip has an assisted basket.
 
 The detector has a `Hoop` class. Hoop boxes can be cached like the referee boxes and tracked like the ball.
 
@@ -95,6 +95,14 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 
 ## 7. Housekeeping
 
+**Status: done.** First commit `01c0694`:
+- `.gitignore` keeps out videos, caches, datasets and the archived models.
+- nbstripout strips notebook outputs on commit, so Modal account details never leave the machine.
+- `requirements.txt` is corrected and pinned.
+- Unused models are in `models/archive/`.
+
+The items below are kept for reference.
+
 | Item | Notes |
 |---|---|
 | Commit to git | Nothing is committed yet; every project file is untracked. `.env` is in `.gitignore`. |
@@ -130,13 +138,11 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 
 ## Order
 
-**Done:** sections 1 and 4, passes and turnovers from section 2, shots, makes and rebounds from section 3, and ball detection.
+**Done:** sections 1, 3, 4 and 7, passes and turnovers from section 2, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Housekeeping (section 7): commit the work, fix `requirements.txt`.
-2. Assists and the shot chart (section 3): small, they build on events that already exist.
-3. Pressure, spacing and transition (section 2).
-4. Scene cuts and replays (section 5), before analysing whole edited clips; with them, the league option for the three-point line.
-5. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
-6. Speed (section 5), when clips get longer.
-7. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.
+1. Pressure, spacing and transition (section 2).
+2. Scene cuts and replays (section 5), before analysing whole edited clips; with them, the league option for the three-point line.
+3. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
+4. Speed (section 5), when clips get longer.
+5. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

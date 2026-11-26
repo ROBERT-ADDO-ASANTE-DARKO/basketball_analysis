@@ -40,3 +40,15 @@ def draw_ellipse(frame, bbox, color, track_id = None):
         cv2.putText(frame, text, (int(x1_text), int(y1_rect) + 15), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
 
     return frame
+
+
+def draw_shot_marker(img, center, color, made, radius, outline=(0, 0, 0)):
+    """A filled circle for a make, a cross for a miss, with a dark outline so it shows on any floor."""
+    cx, cy = center
+    if made:
+        cv2.circle(img, center, radius + 2, outline, cv2.FILLED, cv2.LINE_AA)
+        cv2.circle(img, center, radius, color, cv2.FILLED, cv2.LINE_AA)
+    else:
+        for dx, dy in ((radius, radius), (radius, -radius)):
+            cv2.line(img, (cx - dx, cy - dy), (cx + dx, cy + dy), outline, max(3, radius // 2 + 2), cv2.LINE_AA)
+            cv2.line(img, (cx - dx, cy - dy), (cx + dx, cy + dy), color, max(2, radius // 3), cv2.LINE_AA)

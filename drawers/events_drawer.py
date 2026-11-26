@@ -179,6 +179,19 @@ class EventsDrawer:
 
     # --- minimap --------------------------------------------------------------------------------
 
+    def shot_marks(self, events, num_frames):
+        """
+        Per frame, the shots taken so far: [(xy, BGR, made)], each from its shot frame to the end of
+        the clip. For MinimapDrawer.draw, a live shot chart.
+        """
+        marks = [[] for _ in range(num_frames)]
+        for e in events:
+            if e["type"] != "shot" or e.get("xy") is None:
+                continue
+            for f in range(max(0, e["frame"]), num_frames):
+                marks[f].append((e["xy"], self.team_colors.get(e["team"], (255, 255, 255)), e["made"]))
+        return marks
+
     def minimap_lines(self, events, positions, num_frames):
         """
         Per frame, arrows to draw on the minimap: [(from xy, to xy, BGR, opacity)]. Passes go from
@@ -214,7 +227,8 @@ class EventsDrawer:
         if e["type"] == "shot":
             kind = f"{e['points']}PT " if e["points"] else ""
             if e["made"]:
-                return f"{kind}SCORE  {self._label(e['shooter'])}  +{e['points'] or 2}", SCORE_COLOR
+                assist = f"  AST {self._label(e['assist'])}" if e.get("assist") is not None else ""
+                return f"{kind}SCORE  {self._label(e['shooter'])}  +{e['points'] or 2}{assist}", SCORE_COLOR
             return f"{kind}SHOT  {self._label(e['shooter'])}", team_color
         return f"{'OFF' if e['offensive'] else 'DEF'} REBOUND  {self._label(e['player'])}", team_color
 
@@ -235,7 +249,8 @@ class EventsDrawer:
                  ("TURNOVERS", [str(counts["turnover"].get(t, 0)) for t in (1, 2)])],
                 [("FG", [f"{counts['made'].get(t, 0)}/{counts['shot'].get(t, 0)}" for t in (1, 2)]),
                  ("PTS", [str(counts["points"].get(t, 0)) for t in (1, 2)]),
-                 ("REB", [str(counts["rebound"].get(t, 0)) for t in (1, 2)])]]
+                 ("REB", [str(counts["rebound"].get(t, 0)) for t in (1, 2)]),
+                 ("AST", [str(counts["assist"].get(t, 0)) for t in (1, 2)])]]
         for r, row in enumerate(rows):
             x, y = pad, 15 + 17 * r
             for label, values in row:
