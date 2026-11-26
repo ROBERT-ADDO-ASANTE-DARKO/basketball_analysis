@@ -57,7 +57,7 @@ def _outlined_text(img, text, center_x, baseline_y, scale, color, thickness=2):
 
 
 class EventsDrawer:
-    def __init__(self, team_colors, fps, width, top, labels=None, height=58, alpha=0.85, hold_s=0.6, fade_s=0.9):
+    def __init__(self, team_colors, fps, width, top, labels=None, height=75, alpha=0.85, hold_s=0.6, fade_s=0.9):
         self.team_colors = team_colors   # {team: BGR}, same as PlayerTracksDrawer
         self.fps = fps
         self.width = width               # panel width: MinimapDrawer.width, to sit under the possession bar
@@ -230,6 +230,10 @@ class EventsDrawer:
                 assist = f"  AST {self._label(e['assist'])}" if e.get("assist") is not None else ""
                 return f"{kind}SCORE  {self._label(e['shooter'])}  +{e['points'] or 2}{assist}", SCORE_COLOR
             return f"{kind}SHOT  {self._label(e['shooter'])}", team_color
+        if e["type"] == "possession":
+            if e["kind"] in ("transition", "half court") and e["seconds"] is not None:
+                return f"{e['kind'].upper()}  Team {e['team']}  {e['seconds']:.1f} s to half court", team_color
+            return f"Team {e['team']} gains the ball", team_color
         return f"{'OFF' if e['offensive'] else 'DEF'} REBOUND  {self._label(e['player'])}", team_color
 
     def _team_numbers(self, panel, x, y, values):
@@ -242,7 +246,39 @@ class EventsDrawer:
                 x += 13
         return x
 
-    def _panel(self, counts, latest, latest_alpha):
+    def draw_pressure(self, video_frames, pressure, player_tracks, tight_m=1.5):
+        """
+        A line on the floor from the ball handler's feet to the nearest defender's, with the court
+        distance; red when the defender is within tight_m. pressure: stats.team_metrics.pressure_by_frame.
+        """
+        for frame_num, frame in enumerate(video_frames):
+            p = pressure[frame_num]
+            players = player_tracks[frame_num]
+            if p is not None and p["holder"] in players and p["defender"] in players:
+                feet = [(int((b[0] + b[2]) / 2), int(b[3])) for b in (players[p["holder"]]["bbox"], players[p["defender"]]["bbox"])]
+                tight = p["distance"] <= tight_m
+                color = (60, 60, 255) if tight else (230, 230, 230)
+                cv2.line(frame, feet[0], feet[1], (0, 0, 0), 5, cv2.LINE_AA)
+                cv2.line(frame, feet[0], feet[1], color, 2, cv2.LINE_AA)
+                mid = ((feet[0][0] + feet[1][0]) // 2, (feet[0][1] + feet[1][1]) // 2 + 18)
+                _outlined_text(frame, f"{p['distance']:.1f} m", mid[0], mid[1], 0.5, color, 1)
+            yield frame
+
+    @staticmethod
+    def smooth_spacing(spacing, fps, window_s=1.0):
+        """Per frame {team: hull area}, averaged over the frames within window_s, so the panel doesn't flicker."""
+        half = max(1, int(window_s * fps / 2))
+        out = []
+        for f in range(len(spacing)):
+            values = {}
+            for t in (1, 2):
+                xs = [spacing[g][t]["area"] for g in range(max(0, f - half), min(len(spacing), f + half + 1)) if t in spacing[g]]
+                if xs:
+                    values[t] = sum(xs) / len(xs)
+            out.append(values)
+        return out
+
+    def _panel(self, counts, latest, latest_alpha, metrics=None):
         panel = np.full((self.height, self.width, 3), (40, 40, 40), np.uint8)
         pad = 8
         rows = [[("PASSES", [str(counts["pass"].get(t, 0)) for t in (1, 2)]),
@@ -257,6 +293,21 @@ class EventsDrawer:
                 cv2.putText(panel, label, (x, y), FONT, 0.38, (200, 200, 200), 1, cv2.LINE_AA)
                 x += cv2.getTextSize(label, FONT, 0.38, 1)[0][0] + 6
                 x = self._team_numbers(panel, x, y, values) + 16
+        if metrics is not None:
+            # Row 3: each team's spacing (area covered by its players in view) and the pressure on the ball
+            x, y = pad, 49
+            cv2.putText(panel, "SPACING", (x, y), FONT, 0.38, (200, 200, 200), 1, cv2.LINE_AA)
+            x += cv2.getTextSize("SPACING", FONT, 0.38, 1)[0][0] + 6
+            areas = metrics.get("spacing", {})
+            x = self._team_numbers(panel, x, y, [f"{areas[t]:.0f}" if t in areas else "-" for t in (1, 2)])
+            cv2.putText(panel, "m2", (x + 3, y), FONT, 0.35, (200, 200, 200), 1, cv2.LINE_AA)
+            x += 40
+            p = metrics.get("pressure")
+            if p is not None:
+                cv2.putText(panel, "PRESSURE", (x, y), FONT, 0.38, (200, 200, 200), 1, cv2.LINE_AA)
+                x += cv2.getTextSize("PRESSURE", FONT, 0.38, 1)[0][0] + 6
+                cv2.putText(panel, f"{p['distance']:.1f} m", (x, y), FONT, 0.45,
+                            (60, 60, 255) if p["distance"] <= 1.5 else (255, 255, 255), 2, cv2.LINE_AA)
         if latest is not None and latest_alpha > 0:
             text, color = self._event_text(latest)
             line = panel.copy()
@@ -264,7 +315,7 @@ class EventsDrawer:
             panel = cv2.addWeighted(line, latest_alpha, panel, 1 - latest_alpha, 0)
         return panel
 
-    def draw_panel(self, video_frames, events, counts):
+    def draw_panel(self, video_frames, events, counts, spacing=None, pressure=None):
         """The stats panel under the possession bar. counts: PassDetector.counts()."""
         for frame_num, frame in enumerate(video_frames):
             latest = None
@@ -272,7 +323,11 @@ class EventsDrawer:
                 if event_frame(e) <= frame_num:
                     latest = e
             alpha = _fade(self._age(latest, frame_num), self.banner_s, 0.5) if latest is not None else 0.0
-            panel = self._panel(counts[frame_num], latest, alpha)
+            metrics = None
+            if spacing is not None or pressure is not None:
+                metrics = {"spacing": spacing[frame_num] if spacing is not None else {},
+                           "pressure": pressure[frame_num] if pressure is not None else None}
+            panel = self._panel(counts[frame_num], latest, alpha, metrics)
             x0 = (frame.shape[1] - self.width) // 2
             region = frame[self.top:self.top + self.height, x0:x0 + self.width]
             frame[self.top:self.top + self.height, x0:x0 + self.width] = cv2.addWeighted(panel, self.alpha, region, 1 - self.alpha, 0)

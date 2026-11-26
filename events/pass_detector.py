@@ -199,7 +199,8 @@ class PassDetector:
         "points", "rebound" and "assist", counted when the event happens (the catch for passes and
         turnovers).
         """
-        totals = {k: {1: 0, 2: 0} for k in ("pass", "turnover", "shot", "made", "points", "rebound", "assist")}
+        totals = {k: {1: 0, 2: 0} for k in ("pass", "turnover", "shot", "made", "points", "rebound", "assist",
+                                            "transition", "half court")}
         by_frame = {}
         for e in events:
             by_frame.setdefault(event_frame(e), []).append(e)
@@ -207,7 +208,10 @@ class PassDetector:
         for f in range(num_frames):
             for e in by_frame.get(f, []):
                 team = e["team"]
-                totals[e["type"]][team] = totals[e["type"]].get(team, 0) + 1
+                key = e["kind"] if e["type"] == "possession" else e["type"]
+                if key not in totals:
+                    continue
+                totals[key][team] = totals[key].get(team, 0) + 1
                 if e["type"] == "shot" and e["made"]:
                     totals["made"][team] = totals["made"].get(team, 0) + 1
                     totals["points"][team] = totals["points"].get(team, 0) + (e["points"] or 2)

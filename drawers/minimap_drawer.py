@@ -123,13 +123,15 @@ class MinimapDrawer:
         return cv2.addWeighted(overlay, opacity, panel, 1 - opacity, 0)
 
     def draw(self, video_frames, player_positions, player_assignment, referee_positions, labels=None, pass_lines=None,
-             shot_marks=None):
+             shot_marks=None, hulls=None):
         """
         player_positions / referee_positions: from positions_by_frame().
         labels: {player ID: text in the dot}, e.g. the jersey number, or "" for none. Without
         labels, dots show the player ID.
         pass_lines: per frame [(from xy, to xy, BGR, opacity)] (EventsDrawer.minimap_lines), drawn under the dots.
         shot_marks: per frame [(xy, BGR, made)] (EventsDrawer.shot_marks): the shots so far, a live shot chart.
+        hulls: per frame {team: [(x, y), ...]} (stats.team_metrics.spacing_by_frame): each team's covered
+               area, drawn as a translucent polygon in its colour under everything else.
         """
         for frame_num, frame in enumerate(video_frames):
             frame = frame.copy()
@@ -138,6 +140,16 @@ class MinimapDrawer:
                 if opacity > 0:
                     panel = self._draw_pass(panel, p, q, color, opacity)
 
+            if hulls is not None and hulls[frame_num]:
+                overlay = panel.copy()
+                for team, pts in hulls[frame_num].items():
+                    poly = np.array([self._to_px(p) for p in pts], np.int32)
+                    color = self.team_colors.get(team, self.default_color)
+                    cv2.fillPoly(overlay, [poly], color, cv2.LINE_AA)
+                panel = cv2.addWeighted(overlay, 0.25, panel, 0.75, 0)
+                for team, pts in hulls[frame_num].items():
+                    poly = np.array([self._to_px(p) for p in pts], np.int32)
+                    cv2.polylines(panel, [poly], True, self.team_colors.get(team, self.default_color), 1, cv2.LINE_AA)
             for xy, color, made in (shot_marks[frame_num] if shot_marks is not None else []):
                 draw_shot_marker(panel, self._to_px(xy), color, made, radius=4)
             for track_id, xy in referee_positions[frame_num].items():

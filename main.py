@@ -8,6 +8,7 @@ from team_assigner import TeamAssigner
 from speed_and_distance import SpeedAndDistanceEstimator
 from ball_possession import BallPossessionDetector
 from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, print_stats, write_stats_csv
+from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame, spacing_by_frame
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
 from events import PassDetector, ShotDetector, add_event_stats, event_frame, find_assists, find_touches
 from court_keypoints import CourtKeypointDetector, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
@@ -142,6 +143,12 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     team_possession = possession_detector.team_possession(holder_teams)
     possession_shares = possession_detector.possession_share(team_possession)
     print_possession_summary(holders, holder_teams, possession_shares[-1], fps, labels)
+
+    # Pressure on the ball handler, team spacing, and how each gained possession crosses half court
+    pressure = pressure_by_frame(holders, player_teams, player_positions)
+    spacing = spacing_by_frame(player_positions, player_teams)
+    possession_events = possessions(team_possession, holders, player_teams, player_positions, events, fps)
+    events = sorted(events + possession_events, key=event_frame)
     print_events(events, labels, fps)
     referee_positions = positions_by_frame(referee_estimates, court_positions(referee_tracks, court_homographies), len(video_frames))
 
@@ -162,6 +169,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     player_stats, team_stats = PlayerStatsCalculator(fps).compute(player_tracks, player_assignment, speed_and_distance,
                                                                   player_positions, holders, holder_teams)
     add_event_stats(player_stats, team_stats, events)
+    add_team_metrics(player_stats, team_stats, pressure, spacing, team_possession, possession_events, fps)
     print_stats(player_stats, team_stats, labels=labels)
     output_base = os.path.splitext(output_video_path)[0]
     write_stats_csv(player_stats, output_base + "_stats.csv", players)
@@ -175,14 +183,17 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     # Markers in the game view (ball, ball holder) go under the minimap and the possession bar
     output_video_frames = ball_tracks_drawer.draw(output_video_frames, ball_tracks)
     output_video_frames = possession_drawer.draw_holder_markers(output_video_frames, player_tracks, holders)
+    output_video_frames = events_drawer.draw_pressure(output_video_frames, pressure, player_tracks)       # ball handler to nearest defender
     output_video_frames = events_drawer.draw_game(output_video_frames, events, player_tracks, hoop_boxes)   # arcs, bursts
     # Minimap dots show the jersey number when it was read (no room for more than two characters)
     output_video_frames = minimap_drawer.draw(output_video_frames, player_positions, player_assignment, referee_positions,
                                               {pid: info["number"] or "" for pid, info in players.items()},
                                               events_drawer.minimap_lines(events, player_positions, len(video_frames)),
-                                              events_drawer.shot_marks(events, len(video_frames)))
+                                              events_drawer.shot_marks(events, len(video_frames)),
+                                              [{t: s["hull"] for t, s in frame.items()} for frame in spacing])
     output_video_frames = possession_drawer.draw(output_video_frames, holders, holder_teams, team_possession, possession_shares)
-    output_video_frames = events_drawer.draw_panel(output_video_frames, events, pass_detector.counts(events, len(video_frames)))
+    output_video_frames = events_drawer.draw_panel(output_video_frames, events, pass_detector.counts(events, len(video_frames)),
+                                                   events_drawer.smooth_spacing(spacing, fps), pressure)
 
     # Save video
     save_video(output_video_frames, output_video_path, fps)
@@ -210,6 +221,11 @@ def print_events(events, labels, fps):
             kind = f"{e['points']}-point " if e["points"] else ""
             assist = f", assist by {name(e['assist'])}" if e.get("assist") is not None else ""
             print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {name(e['shooter'])} (Team {e['team']}), {result}{assist}")
+        elif e["type"] == "possession":
+            how = {"transition": f"transition, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "transition",
+                   "half court": f"half court, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "half court",
+                   "front court": "started in the front court", "unknown": "not seen crossing half court"}[e["kind"]]
+            print(f"  {e['start'] / fps:5.1f} s        Team {e['team']} gains the ball: {how}")
         elif e["type"] == "rebound":
             print(f"  {e['frame'] / fps:5.1f} s        {'offensive' if e['offensive'] else 'defensive'} rebound by {name(e['player'])} (Team {e['team']})")
         else:

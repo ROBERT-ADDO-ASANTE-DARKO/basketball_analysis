@@ -23,7 +23,7 @@ Everything builds on what the pipeline already produces per frame:
 
 ## 2. Events from the sequence of ball holders
 
-**Status: passes and turnovers done** (see [events.md](events.md)), with missed shots and rebounds kept apart from turnovers. **Pending:** pressure on the ball handler, team spacing, transition vs half court.
+**Status: done.** Passes and turnovers: see [events.md](events.md), with missed shots and rebounds kept apart from turnovers. Pressure, spacing and transition: see [team_metrics.md](team_metrics.md).
 
 | Stat | How |
 |---|---|
@@ -138,11 +138,10 @@ The items below are kept for reference.
 
 ## Order
 
-**Done:** sections 1, 3, 4 and 7, passes and turnovers from section 2, and ball detection.
+**Done:** sections 1, 2, 3, 4 and 7, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Pressure, spacing and transition (section 2).
-2. Scene cuts and replays (section 5), before analysing whole edited clips; with them, the league option for the three-point line.
-3. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
-4. Speed (section 5), when clips get longer.
-5. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.
+1. Scene cuts and replays (section 5), before analysing whole edited clips; with them, the league option for the three-point line.
+2. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
+3. Speed (section 5), when clips get longer.
+4. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.
