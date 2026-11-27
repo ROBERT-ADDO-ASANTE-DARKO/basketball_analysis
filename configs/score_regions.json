@@ -1,0 +1,7 @@
+{
+  "_help": "Score boxes per input video (file name without extension): [x1, y1, x2, y2] in pixels of a frame of 'size' [width, height], one per team. 'light' is the index of the box of the lighter-jersey team (team 1), or null to infer it from the shots. See docs/score_graphic.md.",
+  "video_1": {"size": [1280, 720], "boxes": [[1010, 565, 1075, 597], [1138, 565, 1200, 597]], "light": null},
+  "video_2": {"size": [1280, 720], "boxes": [[455, 605, 515, 640], [740, 605, 790, 640]], "light": null},
+  "video_3": {"size": [1280, 720], "boxes": [[1150, 548, 1215, 582], [1140, 585, 1215, 618]], "light": null},
+  "video_4": {"size": [1918, 1078], "boxes": [[690, 948, 830, 1018], [1075, 948, 1215, 1018]], "light": 1}
+}

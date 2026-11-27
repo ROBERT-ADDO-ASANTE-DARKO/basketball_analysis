@@ -18,7 +18,8 @@ MAX_DIGITS = 2
 
 
 class ParseqNumberReader:
-    def __init__(self, model="parseq", device="cpu"):
+    def __init__(self, model="parseq", device="cpu", max_digits=MAX_DIGITS):
+        self.max_digits = max_digits          # 2 for jersey numbers, 3 for game scores
         self.model = torch.hub.load("baudm/parseq", model, pretrained=True, trust_repo=True).eval().to(device)
         self.device = device
         self.size = tuple(self.model.hparams.img_size)          # (height, width): (32, 128)
@@ -39,8 +40,8 @@ class ParseqNumberReader:
     def read(self, crops_bgr, batch_size=64):
         """
         List of BGR number crops -> list of (text, confidence). Confidence is the product of the
-        per-character probabilities, end of text included. A reading that isn't a 1-2 digit
-        number gets confidence 0.
+        per-character probabilities, end of text included. A reading that isn't a number of 1 to
+        max_digits digits gets confidence 0.
         """
         readings = []
         for i in range(0, len(crops_bgr), batch_size):
@@ -50,6 +51,6 @@ class ParseqNumberReader:
             logits = self.model(self._preprocess(batch)) + self.mask
             texts, probs = self.tokenizer.decode(logits.softmax(-1))
             for text, p in zip(texts, probs):
-                conf = float(p.prod()) if 1 <= len(text) <= MAX_DIGITS else 0.0
+                conf = float(p.prod()) if 1 <= len(text) <= self.max_digits else 0.0
                 readings.append((text, conf))
         return readings

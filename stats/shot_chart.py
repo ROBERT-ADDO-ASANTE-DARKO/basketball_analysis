@@ -30,7 +30,7 @@ def draw_shot_chart(events, court_colors, team_colors, labels, output_path, scal
         x, y = court._to_px(e["xy"])
         color = team_colors.get(e["team"], (255, 255, 255))
         draw_shot_marker(panel, (x, y), color, e["made"], radius=9)
-        text = str(labels.get(e["shooter"], e["shooter"]))
+        text = str(labels.get(e["shooter"], e["shooter"])) if e["shooter"] is not None else "?"
         if e.get("assist") is not None:
             text += f" (ast {labels.get(e['assist'], e['assist'])})"
         cv2.putText(panel, text, (x + 13, y + 5), FONT, 0.5, (0, 0, 0), 4, cv2.LINE_AA)

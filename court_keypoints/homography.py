@@ -68,7 +68,8 @@ def _probe_points(frame_shape):
     return np.array([(x, y) for y in ys for x in xs], dtype=np.float32)
 
 
-def get_court_homographies(court_keypoints, frame_shape, max_hold=15, window=7, max_jump=1.5, **fit_kwargs):
+def get_court_homographies(court_keypoints, frame_shape, max_hold=15, window=7, max_jump=1.5, player_tracks=None,
+                           max_shift=1.5, shift_per_frame=0.15, max_compare_gap=15, min_run=30, **fit_kwargs):
     """
     One image -> court homography per frame (or None).
 
@@ -76,7 +77,8 @@ def get_court_homographies(court_keypoints, frame_shape, max_hold=15, window=7, 
     2. Drop a frame's fit if it maps a set of probe points more than `max_jump` metres (median)
        away from the median mapping over the frames within `window` of it. Smooth camera motion
        passes; an isolated bad fit doesn't.
-    3. Frames without a fit reuse the last good homography for up to `max_hold` frames (the
+    3. With player_tracks: drop short stretches mapped differently from the rest (_drop_court_jumps).
+    4. Frames without a fit reuse the last good homography for up to `max_hold` frames (the
        camera moves little in half a second); after that they get None.
     """
     fits = [fit_homography(k, frame_shape, **fit_kwargs) for k in court_keypoints]
@@ -92,6 +94,9 @@ def get_court_homographies(court_keypoints, frame_shape, max_hold=15, window=7, 
                 H = None
         checked.append(H)
 
+    if player_tracks is not None:
+        checked = _drop_court_jumps(checked, player_tracks, max_shift, shift_per_frame, max_compare_gap, min_run)
+
     homographies, last, age = [], None, 0
     for H in checked:
         if H is not None:
@@ -101,6 +106,57 @@ def get_court_homographies(court_keypoints, frame_shape, max_hold=15, window=7, 
             H = last if last is not None and age <= max_hold else None
         homographies.append(H)
     return homographies
+
+
+def _drop_court_jumps(homographies, player_tracks, max_shift, shift_per_frame, max_compare_gap, min_run):
+    """
+    Players move independently, so when all of them jump on the court at once it's the mapping
+    that changed. Between two frames with a homography (at most max_compare_gap apart), the median
+    court distance moved by the players seen in both is compared with max_shift metres, plus
+    shift_per_frame for each frame between them. Above it the frames are in different "runs".
+    Runs shorter than min_run frames that follow or precede such a jump are dropped (the longest
+    run is always kept).
+
+    The neighbour check in get_court_homographies misses a wrong fit lasting longer than its
+    window: video_4 at 11.3-12.3 s (players jump 2-3 m per frame while the camera pans fast) and
+    at 65.0-65.6 s (the court end is wrong for the shot's first 0.6 s, an 18 m jump). On the
+    clean test clips the median shift stays at least 0.2 m below the threshold.
+    """
+    fitted = [f for f, H in enumerate(homographies) if H is not None]
+    if len(fitted) < 2:
+        return homographies
+
+    def feet(f):
+        H = homographies[f]
+        ids = list(player_tracks[f])
+        if not ids:
+            return {}
+        pts = [((b[0] + b[2]) / 2, b[3]) for b in (player_tracks[f][t]["bbox"] for t in ids)]
+        return dict(zip(ids, image_to_court(H, pts)))
+
+    runs, jumps = [[fitted[0]]], []          # jumps[i]: run i ends at a jump into run i + 1
+    prev = feet(fitted[0])
+    for a, b in zip(fitted, fitted[1:]):
+        cur = feet(b)
+        common = [t for t in cur if t in prev]
+        jump = False
+        if b - a <= max_compare_gap and len(common) >= 3:
+            shift = np.median([np.linalg.norm(cur[t] - prev[t]) for t in common])
+            jump = shift > max_shift + shift_per_frame * (b - a - 1)
+        if jump or b - a > max_compare_gap:
+            jumps.append(jump)
+            runs.append([])
+        runs[-1].append(b)
+        prev = cur
+
+    longest = max(range(len(runs)), key=lambda i: runs[i][-1] - runs[i][0])
+    out = list(homographies)
+    for i, run in enumerate(runs):
+        next_to_jump = (i > 0 and jumps[i - 1]) or (i < len(jumps) and jumps[i])
+        if i != longest and next_to_jump and run[-1] - run[0] + 1 < min_run:
+            for f in run:
+                out[f] = None
+    return out
 
 
 def image_to_court(H, points):

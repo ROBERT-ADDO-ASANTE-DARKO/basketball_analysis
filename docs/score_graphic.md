@@ -1,0 +1,53 @@
+# Makes from the score graphic
+
+Code: `events/score_graphic.py`. Configured per video in `configs/score_regions.json`, and used automatically when the video has an entry.
+
+## Why
+
+A make used to be decided by the ball alone: seen above the hoop box, then inside it ([events.md](events.md)). On the full video_4 run ([scene_cuts.md](scene_cuts.md)) that went wrong in two ways:
+- **False makes.** From a high side camera, a ball falling behind or beside the rim passes through the hoop box from above, just as in a make (video_4 at 14.9 s).
+- **Wrong team.** In a scramble under the basket, the ball sits in a defender's box at the release, so the shot goes to the other team.
+
+The broadcast's score graphic is the official record, and it's on screen most of the time.
+
+## How
+
+1. **Read both scores** with PARSeq, the jersey-number reader, allowed up to 3 digits, every 5 frames over the whole video. It reads at confidence 0.9–1.0 while the graphic is visible. The two boxes are set per video in `configs/score_regions.json`, in pixels of a given frame size.
+2. **Keep a score** once it's read at confidence ≥ 0.9 three times in a row (0.5 s), and only if it's higher than the current one. This drops misreads, digits mid-animation, and stretches where the graphic is covered (replays, side panels).
+3. **A rise of 2 or 3 is a basket** by that team, shown 2–5 s after the ball went in (the graphic lags). A rise of 1 is a free throw and isn't matched to shots.
+4. **Each shot is checked** against the rises:
+   - **The latest shot 0.3–6 s before a rise is the make.** It prefers a shot already seen going in, then one by the scoring team. It gets the rise's points and team. If the shooter was on the other team, the shooter becomes the scoring team's last ball holder before the shot, and the shot position is dropped (it was the wrong player's).
+   - **A "make" with no rise is a miss,** if the graphic was readable 6–8 s after it. A make near the end of the video may not be on the graphic yet.
+   - **A rise with no shot** is a basket the ball tracking missed. It counts for the team, with the shooter unknown.
+   - **Each rise belongs to one analysed stretch:** the one containing the frame 3 s before it. So a basket near a cut is counted once with `--shots`.
+5. **Which score is which team:** `"light"` in the config is the index of the box for team 1 (the lighter jersey). Without it, each basket votes for the team of the shot just before it. With no basket on the graphic, only false makes are corrected.
+
+The console lists every correction, and the events list marks shots "(score graphic)" or "(score graphic only)".
+
+## Results
+
+**video_4** (`--shots`, the 6 live shots). The graphic rose 9 times: Texas +2 at 5.5, 30.2, 38.2, 60.3, 71.2 and 72.7 s, Texas +1 at 51.2 s (a free throw during a replay), and Ohio State +2 at 19.3 and 62.8 s.
+
+| Shot | Before | After |
+|---|---|---|
+| 1.0 s, Texas #21 | made | made, confirmed |
+| 14.3 s, Texas #1 | made, with an assist | missed (the ball fell behind the rim) |
+| 16.3 s | made by Texas | made by Ohio State (shooter reassigned) |
+| 28.2 s, Texas #21 | missed, plus a defensive rebound | made |
+| 33.8 s, Texas | made | made, confirmed. My earlier check called this false, reading the graphic too early: it shows 4→6 only at 38.2 s, 4.4 s later |
+| 56.5 s, Texas #21 | made | made, confirmed |
+| about 60 s | — | an Ohio State basket the tracking didn't see |
+| 67.9 s | made by Ohio State #12 | made by Texas (shooter reassigned) |
+| about 70 s | — | a Texas basket the tracking didn't see |
+
+**Totals now match the graphic:** Texas 6 baskets for 12 points and Ohio State 2 for 4, in the analysed stretches. The graphic's 13 for Texas includes one free throw during a replay.
+
+**video_1–3:** read at confidence 0.99–1.0, with no score change during these short clips and nothing to correct.
+
+## Limitations
+
+- **Needs a score graphic** and a config entry per broadcast layout. Without one, makes come from the ball alone, as before.
+- **Reassigned shooters are a guess:** the scoring team's last ball holder. At 16.3 s it gives Ohio State "#9", a number read only once in the video, so it may be a misread.
+- **Baskets the tracking missed have no shooter or position,** so they count for the team only and don't appear on the shot chart.
+- **A make turned into a miss gets no rebound,** because rebounds are only looked for after misses during shot detection.
+- **2 vs 3 points come from the graphic** for confirmed makes. A rise of 3 could also be a two plus a free throw read together. Misses still use the court position.

@@ -2,6 +2,9 @@ import argparse
 import os
 
 from utils import read_video, save_video, get_video_fps, save_stub
+from utils.scene_cuts import shots as find_shots
+from utils.shot_classifier import ShotClassifier
+from stats.combine import combine_runs
 from tracking import HoopDetector, PlayerTracker, BallTracker, RefereeDetector, RefereeTracker, find_referee_tracks, stitch_tracks
 from drawers import EventsDrawer, PlayerTracksDrawer, BallTracksDrawer, RefereeTracksDrawer, SpeedAndDistanceDrawer, MinimapDrawer, positions_by_frame, PossessionDrawer
 from team_assigner import TeamAssigner
@@ -11,6 +14,7 @@ from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, pr
 from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame, spacing_by_frame
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
 from events import PassDetector, ShotDetector, add_event_stats, event_frame, find_assists, find_touches
+from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
 from court_keypoints import CourtKeypointDetector, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
 def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
@@ -33,7 +37,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     # Map each frame onto the court and drop tracks of people who are off it (crowd, bench, crew)
     court_keypoint_detector = CourtKeypointDetector("models/court_keypoints.pt")
     court_keypoints = court_keypoint_detector.get_court_keypoints(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "court_keypoints.pkl"))
-    court_homographies = get_court_homographies(court_keypoints, video_frames[0].shape)
+    # player_tracks: a stretch where every player jumps at once is a wrong mapping, not movement
+    court_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, player_tracks=player_tracks)
 
     # Ball: keep several candidates per frame, drop ones that stay still in the world (a bottle by
     # the baseline, a ball lying out of bounds, a spot in the crowd; camera motion compensated with
@@ -105,7 +110,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
 
     # Speed and distance covered per player, from foot positions on the court. Only frames with
     # their own homography fit are used (max_hold=0): a held one drifts during camera pans.
-    fresh_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, max_hold=0)
+    fresh_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, max_hold=0, player_tracks=player_tracks)
     speed_estimator = SpeedAndDistanceEstimator(fps)
     speed_and_distance = speed_estimator.estimate(court_positions(player_tracks, fresh_homographies), player_tracks)
 
@@ -128,6 +133,22 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     # Shots (the ball near the hoop), makes and rebounds, then passes and turnovers from the order of
     # ball holders; a change of holder across a shot is a rebound or an inbound, not a turnover
     shots = ShotDetector(fps).detect(ball_tracks, ball_detected, hoop_boxes, stretches, player_positions)
+    # The score graphic decides makes, points and the scoring team (events/score_graphic.py). It's
+    # read over the whole video, since it shows a basket 2-5 s late, possibly after a cut.
+    regions = score_regions(input_video_path)
+    if regions:
+        video_stub_dir = os.path.join("stubs", segment_name(input_video_path))
+        readings = read_scores(input_video_path, regions, ParseqNumberReader(max_digits=3), read_from_stub=True,
+                               stub_path=os.path.join(video_stub_dir, "score_readings.pkl"))
+        changes = score_changes(readings)
+        sides = side_teams(regions, changes, shots, fps, start)
+        if sides is None and any(c["points"] for c in changes):
+            print("Score graphic: can't tell which score is which team (no basket matched yet); not used")
+        else:
+            sides = sides or {}          # no basket on the graphic: only "makes" can be overturned
+            shots, notes = apply_score_changes(shots, changes, sides, stretches, readable_frames(readings), fps,
+                                               start, len(video_frames))
+            print("Score graphic corrections:" + "".join("\n  " + n for n in notes) if notes else "Score graphic: no corrections")
     events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf),
                     key=event_frame)
     find_assists(events, fps)          # a pass that leads directly to a made basket
@@ -198,6 +219,48 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     # Save video
     save_video(output_video_frames, output_video_path, fps)
 
+    # For combining shots of one broadcast (--shots): IDs are local to this run, frames to this stretch
+    return {"start_s": start / fps, "start_frame": start, "fps": fps, "players": players, "labels": labels,
+            "player_stats": player_stats, "team_stats": team_stats, "events": events,
+            "team_colors": dict(team_assigner.team_colors), "draw_colors": player_tracks_drawer.team_colors,
+            "court_colors": court_colors}
+
+
+def analyse_shots(input_video_path, output_dir="output_videos", dry_run=False):
+    """
+    A broadcast with cuts and replays (docs/scene_cuts.md): find the cuts, keep the live shots from
+    the main camera, analyse each one as its own segment (tracking restarts at every cut), then
+    combine players across shots by team and jersey number into whole-video stats.
+    """
+    fps = get_video_fps(input_video_path)
+    shots = find_shots(input_video_path, fps)
+    classified = ShotClassifier().classify(read_video(input_video_path), shots, fps)
+    print(f"{len(shots)} shots:")
+    for c in classified:
+        print(f"  {c['start'] / fps:6.2f}-{c['end'] / fps:6.2f} s  {'LIVE' if c['live'] else 'skip'}  {c['reason']}")
+    live = [c for c in classified if c["live"]]
+    print(f"Analysing {len(live)} live shots, {sum(c['seconds'] for c in live):.1f} s of "
+          f"{classified[-1]['end'] / fps:.1f} s" if classified else "No shots")
+    if dry_run or not live:
+        return
+    runs = []
+    for c in live:
+        # Rounded to 2 decimals: names stay readable, and the frame range is unchanged at 25-60 fps
+        start_s = round(c["start"] / fps, 2)
+        duration_s = round((c["end"] - c["start"]) / fps, 2)
+        name = segment_name(input_video_path, start_s, duration_s)
+        print(f"\n=== Shot {start_s:.2f}-{start_s + duration_s:.2f} s ===")
+        runs.append(main(input_video_path, os.path.join(output_dir, f"{name}_output.avi"), start_s, duration_s))
+
+    print("\n=== Whole video (live shots combined by team and jersey number) ===")
+    player_stats, team_stats, players, labels, events = combine_runs(runs)
+    print_events(events, labels, fps)
+    print_stats(player_stats, team_stats, labels=labels)
+    base = os.path.join(output_dir, os.path.splitext(os.path.basename(input_video_path))[0] + "_shots")
+    write_stats_csv(player_stats, base + "_stats.csv", players)
+    draw_shot_chart(events, runs[0]["court_colors"], runs[0]["draw_colors"], labels, base + "_shot_chart.png")
+    print(f"Saved {base}_stats.csv and {base}_shot_chart.png")
+
 def print_identities(players, labels, player_tracks, fps):
     """Each player: label, team, the tracker IDs it was built from, and when it's on screen."""
     print("Players (from jersey colors and numbers):")
@@ -220,7 +283,9 @@ def print_events(events, labels, fps):
             result = "made" if e["made"] else "missed or not seen going in"
             kind = f"{e['points']}-point " if e["points"] else ""
             assist = f", assist by {name(e['assist'])}" if e.get("assist") is not None else ""
-            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {name(e['shooter'])} (Team {e['team']}), {result}{assist}")
+            who = name(e["shooter"]) if e["shooter"] is not None else "an unseen shooter"
+            source = {"unseen": " (score graphic only)", "confirmed": " (score graphic)"}.get(e.get("score"), "")
+            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {who} (Team {e['team']}), {result}{assist}{source}")
         elif e["type"] == "possession":
             how = {"transition": f"transition, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "transition",
                    "half court": f"half court, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "half court",
@@ -268,7 +333,14 @@ if __name__ == "__main__":
     parser.add_argument("--output", help="Output video path (default: output_videos/<input name>_output.avi)")
     parser.add_argument("--start", type=float, default=0.0, help="Analyse from this many seconds into the video")
     parser.add_argument("--duration", type=float, help="Analyse only this many seconds (default: to the end)")
+    parser.add_argument("--shots", action="store_true",
+                        help="Broadcast with cuts: analyse each live shot separately and combine the stats")
+    parser.add_argument("--list-shots", action="store_true", help="Only list the shots and which are live")
     args = parser.parse_args()
+
+    if args.shots or args.list_shots:
+        analyse_shots(args.input_video, dry_run=args.list_shots)
+        raise SystemExit
 
     name = segment_name(args.input_video, args.start, args.duration)
     output_path = args.output or os.path.join("output_videos", f"{name}_output.avi")

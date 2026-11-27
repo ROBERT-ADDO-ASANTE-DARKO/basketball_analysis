@@ -68,12 +68,12 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 
 ## 5. Longer and edited footage
 
-**Status: not started.** Found by testing on video_4, a condensed broadcast clip of a women's college game (see [video_4_test.md](video_4_test.md)). Running on part of a clip (`--start`, `--duration`) and streaming frames from disk already work.
+**Status: partly done.** Found by testing on video_4, a condensed broadcast clip of a women's college game (see [video_4_test.md](video_4_test.md)). Running on part of a clip (`--start`, `--duration`) and streaming frames from disk already work. Scene cuts and replays are done (`main.py --shots`, see [scene_cuts.md](scene_cuts.md)). **Pending:** the league option for the three-point line, and speed.
 
 | Item | How |
 |---|---|
-| Scene cuts | Split the analysis at cuts, so tracks, speeds and possession don't run across them. A colour-histogram jump finds most cuts, but missed one between two similar main-camera views (the game clock jumped from 4:44 to 3:44); a game-clock or homography jump check would catch those. |
-| Replays, close-ups and graphics | Skip stretches that aren't live play from the main camera. Frames with no court keypoints, or a homography far from its neighbours, are a likely signal. |
+| Scene cuts | **Done:** normalised correlation between distinct frames finds every cut in video_4, with no false cuts on video_1–3 or the 15 SportsMOT clips. Each live shot is analysed separately and players are combined by team and number. |
+| Replays, close-ups and graphics | **Done:** a shot is live if it lasts 2 s, the court maps in 60% of sampled frames, 4+ players are in view and they aren't close-up size. |
 | League option for the three-point line | College is 6.75 m (NBA 7.24 m). The keypoint model still predicts NBA-style three-point keypoints, so the homography template stays NBA; only the drawn line, the "beyond the arc" zone and 2 vs 3 points change. |
 | Speed | About 2.7 s per frame on the test CPU (a 77 s clip takes close to 2 h uncached). Options: a GPU, or running some detectors (court keypoints, number detection) on every 2nd–3rd frame. |
 
@@ -86,7 +86,8 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 | Unnumbered players stay split | "P" pieces aren't joined across tracks, so one person can appear as several players. Over a 48.6 s SportsMOT clip the tracker gave 10 players 29 IDs, and jersey numbers only brought IDF1 from 0.47 to 0.66; most of the rest is unnumbered pieces (section 8) | Join pieces by position and time, as for referee tracks, where no other player could be the same person |
 | Faint numbers lose a digit | video_2's white #11 is labelled "#1" | Prefer a two-digit reading seen even once when the one-digit reading is one of its digits and the piece is short of readings |
 | Team from torso colour without a readable number | video_1 track 5: a blurred dark-jersey player against the light floor reads as the light team | Mask out floor-coloured pixels before taking the jersey colour |
-| Makes not seen going in | A make counts only if the ball is seen above and then through the rim | Use the inbound rule the other way: if the other team inbounds from the baseline right after a shot, it was probably a make |
+| False makes and wrong-team shots in scrambles | **Done** where the broadcast has a score graphic ([score_graphic.md](score_graphic.md)): makes, points and the scoring team come from the score's rises, and video_4's totals now match it | Without a graphic: the ball's size and motion near the rim to tell in front of the rim from behind it |
+| Makes not seen going in | A make counts only if the ball is seen above and then through the rim | **Solved by the score graphic** where there is one (video_4 at 28.2 s); otherwise use the inbound rule the other way: if the other team inbounds from the baseline right after a shot, it was probably a make |
 | Team possession after a make | It changes at the inbound, not at the make | Switch possession at the make |
 | Loose-ball recoveries count as passes | video_3: P8 knocked the ball loose and #8 collected it | Require the ball to fly (no long low bounce) between passer and receiver |
 | Out-of-bounds passes | Not detected | Needs the ball's height, which one camera doesn't give; possibly the ball leaving the court region in the image followed by an inbound |
@@ -138,10 +139,10 @@ The items below are kept for reference.
 
 ## Order
 
-**Done:** sections 1, 2, 3, 4 and 7, and ball detection.
+**Done:** sections 1, 2, 3, 4 and 7, scene cuts and replays from section 5, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Scene cuts and replays (section 5), before analysing whole edited clips; with them, the league option for the three-point line.
+1. The league option for the three-point line (section 5).
 2. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
 3. Speed (section 5), when clips get longer.
 4. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

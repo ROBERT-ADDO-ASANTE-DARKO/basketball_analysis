@@ -70,7 +70,7 @@ class EventsDrawer:
         self.banner_s = 2.5              # the panel's "latest event" line stays this long
 
     def _label(self, pid):
-        return str(self.labels.get(pid, pid))
+        return "?" if pid is None else str(self.labels.get(pid, pid))
 
     def _age(self, event, frame_num):
         """Seconds since the event (the catch for passes; negative while the ball is in the air)."""
