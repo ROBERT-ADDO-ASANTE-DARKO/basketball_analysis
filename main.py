@@ -15,9 +15,9 @@ from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame,
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
 from events import PassDetector, ShotDetector, add_event_stats, event_frame, find_assists, find_touches
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
-from court_keypoints import CourtKeypointDetector, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
+from court_keypoints import LEAGUES, CourtKeypointDetector, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
-def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
+def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, league="nba"):
     # Stubs are cached per input video (and per stretch of it) so runs never share cached results
     fps = get_video_fps(input_video_path)
     stub_dir = os.path.join("stubs", segment_name(input_video_path, start_s, duration_s))
@@ -132,7 +132,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
 
     # Shots (the ball near the hoop), makes and rebounds, then passes and turnovers from the order of
     # ball holders; a change of holder across a shot is a rebound or an inbound, not a turnover
-    shots = ShotDetector(fps).detect(ball_tracks, ball_detected, hoop_boxes, stretches, player_positions)
+    shots = ShotDetector(fps, league).detect(ball_tracks, ball_detected, hoop_boxes, stretches, player_positions)
     # The score graphic decides makes, points and the scoring team (events/score_graphic.py). It's
     # read over the whole video, since it shows a basket 2-5 s late, possibly after a cut.
     regions = score_regions(input_video_path)
@@ -184,18 +184,20 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
     # Minimap in this court's own colors, sampled from the video (players and referees masked out)
     occluders = [[p["bbox"] for p in players.values()] + [r["bbox"] for r in refs.values()]
                  for players, refs in zip(player_tracks, referee_tracks)]
-    court_colors = sample_court_colors(video_frames, fresh_homographies, occluders)
-    minimap_drawer = MinimapDrawer(player_tracks_drawer.team_colors, player_tracks_drawer.default_color, court_colors)
+    court_colors = sample_court_colors(video_frames, fresh_homographies, occluders, league=league)
+    minimap_drawer = MinimapDrawer(player_tracks_drawer.team_colors, player_tracks_drawer.default_color, court_colors, league=league)
     # Player and team stats: a table in the console, a CSV and team heatmaps next to the video
-    player_stats, team_stats = PlayerStatsCalculator(fps).compute(player_tracks, player_assignment, speed_and_distance,
+    player_stats, team_stats = PlayerStatsCalculator(fps, league=league).compute(player_tracks, player_assignment, speed_and_distance,
                                                                   player_positions, holders, holder_teams)
     add_event_stats(player_stats, team_stats, events)
     add_team_metrics(player_stats, team_stats, pressure, spacing, team_possession, possession_events, fps)
     print_stats(player_stats, team_stats, labels=labels)
     output_base = os.path.splitext(output_video_path)[0]
     write_stats_csv(player_stats, output_base + "_stats.csv", players)
-    draw_team_heatmaps(player_positions, player_assignment, court_colors, player_tracks_drawer.team_colors, output_base + "_heatmaps.png")
-    draw_shot_chart(events, court_colors, player_tracks_drawer.team_colors, labels, output_base + "_shot_chart.png")
+    draw_team_heatmaps(player_positions, player_assignment, court_colors, player_tracks_drawer.team_colors, output_base + "_heatmaps.png",
+                       league=league)
+    draw_shot_chart(events, court_colors, player_tracks_drawer.team_colors, labels, output_base + "_shot_chart.png",
+                    league=league)
 
     possession_drawer = PossessionDrawer(player_tracks_drawer.team_colors, minimap_drawer.width, minimap_drawer.top + minimap_drawer.height, labels=labels)
     events_drawer = EventsDrawer(player_tracks_drawer.team_colors, fps, minimap_drawer.width,
@@ -226,7 +228,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None):
             "court_colors": court_colors}
 
 
-def analyse_shots(input_video_path, output_dir="output_videos", dry_run=False):
+def analyse_shots(input_video_path, output_dir="output_videos", dry_run=False, league="nba"):
     """
     A broadcast with cuts and replays (docs/scene_cuts.md): find the cuts, keep the live shots from
     the main camera, analyse each one as its own segment (tracking restarts at every cut), then
@@ -250,7 +252,7 @@ def analyse_shots(input_video_path, output_dir="output_videos", dry_run=False):
         duration_s = round((c["end"] - c["start"]) / fps, 2)
         name = segment_name(input_video_path, start_s, duration_s)
         print(f"\n=== Shot {start_s:.2f}-{start_s + duration_s:.2f} s ===")
-        runs.append(main(input_video_path, os.path.join(output_dir, f"{name}_output.avi"), start_s, duration_s))
+        runs.append(main(input_video_path, os.path.join(output_dir, f"{name}_output.avi"), start_s, duration_s, league))
 
     print("\n=== Whole video (live shots combined by team and jersey number) ===")
     player_stats, team_stats, players, labels, events = combine_runs(runs)
@@ -258,7 +260,7 @@ def analyse_shots(input_video_path, output_dir="output_videos", dry_run=False):
     print_stats(player_stats, team_stats, labels=labels)
     base = os.path.join(output_dir, os.path.splitext(os.path.basename(input_video_path))[0] + "_shots")
     write_stats_csv(player_stats, base + "_stats.csv", players)
-    draw_shot_chart(events, runs[0]["court_colors"], runs[0]["draw_colors"], labels, base + "_shot_chart.png")
+    draw_shot_chart(events, runs[0]["court_colors"], runs[0]["draw_colors"], labels, base + "_shot_chart.png", league=league)
     print(f"Saved {base}_stats.csv and {base}_shot_chart.png")
 
 def print_identities(players, labels, player_tracks, fps):
@@ -336,12 +338,14 @@ if __name__ == "__main__":
     parser.add_argument("--shots", action="store_true",
                         help="Broadcast with cuts: analyse each live shot separately and combine the stats")
     parser.add_argument("--list-shots", action="store_true", help="Only list the shots and which are live")
+    parser.add_argument("--league", choices=list(LEAGUES), default="nba",
+                        help="Whose three-point line to use for 2 vs 3 points and drawing (default: nba)")
     args = parser.parse_args()
 
     if args.shots or args.list_shots:
-        analyse_shots(args.input_video, dry_run=args.list_shots)
+        analyse_shots(args.input_video, dry_run=args.list_shots, league=args.league)
         raise SystemExit
 
     name = segment_name(args.input_video, args.start, args.duration)
     output_path = args.output or os.path.join("output_videos", f"{name}_output.avi")
-    main(args.input_video, output_path, args.start, args.duration)
+    main(args.input_video, output_path, args.start, args.duration, args.league)

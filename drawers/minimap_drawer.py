@@ -39,7 +39,8 @@ class MinimapDrawer:
     BALL_COLOR = (30, 110, 235)        # basketball orange (BGR)
     SUPERSAMPLE = 4                    # the court is drawn this many times larger, then shrunk, for smooth edges
 
-    def __init__(self, team_colors, default_color=(200, 200, 200), court_colors=None, scale=11, padding=12, top=12, alpha=0.85):
+    def __init__(self, team_colors, default_color=(200, 200, 200), court_colors=None, scale=11, padding=12, top=12, alpha=0.85,
+                 league="nba"):
         self.team_colors = team_colors          # {team_id: BGR}, same as PlayerTracksDrawer
         self.default_color = default_color
         self.court_colors = court_colors or {}  # from court_keypoints.sample_court_colors
@@ -47,6 +48,7 @@ class MinimapDrawer:
         self.padding = padding                  # pixels around the court (room for out-of-bounds dots)
         self.top = top                          # distance from the top of the frame
         self.alpha = alpha                      # opacity of the minimap panel
+        self.league = league                    # whose three-point line to draw (court_template.LEAGUES)
 
         self.width = int(COURT_LENGTH * scale) + 2 * padding
         self.height = int(COURT_WIDTH * scale) + 2 * padding
@@ -77,14 +79,14 @@ class MinimapDrawer:
             return np.array([self._to_px(p, k) for p in points], np.int32)
 
         cv2.rectangle(panel, self._to_px((0, 0), k), self._to_px((COURT_LENGTH, COURT_WIDTH), k), self._color("floor"), cv2.FILLED)
-        regions = court_regions()
+        regions = court_regions(league=self.league)
         if self.court_colors.get("three_point_area") is not None:
             cv2.fillPoly(panel, [poly(p) for p in regions["three_point_areas"]], self._color("three_point_area"), cv2.LINE_AA)
         cv2.fillPoly(panel, [poly(p) for p in regions["lanes"]], self._color("paint", "floor"), cv2.LINE_AA)
         cv2.fillPoly(panel, [poly(regions["center_circle"])], self._color("center_circle", "floor"), cv2.LINE_AA)
         self._draw_basketball(panel, self._to_px((COURT_LENGTH / 2, COURT_WIDTH / 2), k), int(1.15 * self.scale * k))
 
-        for line in court_lines():
+        for line in court_lines(league=self.league):
             cv2.polylines(panel, [poly(line)], False, self.LINE_COLOR, k, cv2.LINE_AA)
         return cv2.resize(panel, (self.width, self.height), interpolation=cv2.INTER_AREA)
 

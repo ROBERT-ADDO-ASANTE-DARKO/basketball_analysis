@@ -15,13 +15,13 @@ from drawers.utils import draw_shot_marker
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 
-def draw_shot_chart(events, court_colors, team_colors, labels, output_path, scale=25, padding=25):
+def draw_shot_chart(events, court_colors, team_colors, labels, output_path, scale=25, padding=25, league="nba"):
     """
     events: the pipeline's event list; shots with a known position ("xy") are drawn.
     labels: {player ID: "#12"}, written next to each shot.
     Writes the chart to output_path and returns it.
     """
-    court = MinimapDrawer(team_colors, court_colors=court_colors, scale=scale, padding=padding)
+    court = MinimapDrawer(team_colors, court_colors=court_colors, scale=scale, padding=padding, league=league)
     panel = court.background.copy()
     shots = [e for e in events if e["type"] == "shot"]
     for e in shots:

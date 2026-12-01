@@ -32,9 +32,9 @@ class CourtZones:
     often count as out of bounds.
     """
 
-    def __init__(self, tolerance=0.5):
+    def __init__(self, tolerance=0.5, league="nba"):
         self.tolerance = tolerance
-        regions = court_regions()
+        regions = court_regions(league=league)
         self.lanes = [p.reshape(-1, 1, 2) for p in regions["lanes"]]
         self.arcs = [p.reshape(-1, 1, 2) for p in regions["three_point_areas"]]
 
@@ -56,11 +56,11 @@ class CourtZones:
 
 
 class PlayerStatsCalculator:
-    def __init__(self, fps, sprint_speed=5.5, min_sprint_s=0.5):
+    def __init__(self, fps, sprint_speed=5.5, min_sprint_s=0.5, league="nba"):
         self.fps = fps
         self.sprint_speed = sprint_speed
         self.min_sprint_frames = max(1, int(round(min_sprint_s * fps)))
-        self.zones = CourtZones()
+        self.zones = CourtZones(league=league)
 
     def compute(self, player_tracks, player_assignment, speed_and_distance, positions, holders, holder_teams):
         """

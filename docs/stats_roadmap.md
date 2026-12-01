@@ -37,7 +37,7 @@ Everything builds on what the pipeline already produces per frame:
 
 ## 3. Shots and scoring
 
-**Status: done** (see [events.md](events.md)): shot attempts, makes, 2 or 3 points, field goal %, points, rebounds, assists and the shot chart (an image per clip, and live on the minimap). **Pending:** a league option for the three-point line (section 5). Assists are untested on real footage, because no test clip has an assisted basket.
+**Status: done** (see [events.md](events.md)): shot attempts, makes, 2 or 3 points, field goal %, points, rebounds, assists and the shot chart (an image per clip, and live on the minimap), with the three-point line of the chosen league (`--league`, section 5). Assists are untested on real footage, because no test clip has an assisted basket.
 
 The detector has a `Hoop` class. Hoop boxes can be cached like the referee boxes and tracked like the ball.
 
@@ -68,13 +68,13 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 
 ## 5. Longer and edited footage
 
-**Status: partly done.** Found by testing on video_4, a condensed broadcast clip of a women's college game (see [video_4_test.md](video_4_test.md)). Running on part of a clip (`--start`, `--duration`) and streaming frames from disk already work. Scene cuts and replays are done (`main.py --shots`, see [scene_cuts.md](scene_cuts.md)). **Pending:** the league option for the three-point line, and speed.
+**Status: partly done.** Found by testing on video_4, a condensed broadcast clip of a women's college game (see [video_4_test.md](video_4_test.md)). Running on part of a clip (`--start`, `--duration`) and streaming frames from disk already work. Scene cuts and replays are done (`main.py --shots`, see [scene_cuts.md](scene_cuts.md)), and so is the league option for the three-point line. **Pending:** speed.
 
 | Item | How |
 |---|---|
 | Scene cuts | **Done:** normalised correlation between distinct frames finds every cut in video_4, with no false cuts on video_1–3 or the 15 SportsMOT clips. Each live shot is analysed separately and players are combined by team and number. |
 | Replays, close-ups and graphics | **Done:** a shot is live if it lasts 2 s, the court maps in 60% of sampled frames, 4+ players are in view and they aren't close-up size. |
-| League option for the three-point line | College is 6.75 m (NBA 7.24 m). The keypoint model still predicts NBA-style three-point keypoints, so the homography template stays NBA; only the drawn line, the "beyond the arc" zone and 2 vs 3 points change. |
+| League option for the three-point line | **Done:** `--league nba\|wnba\|ncaa\|fiba` (NBA 7.24 m, 6.71 m in the corners; the others 6.75 m and 6.60 m). The keypoint model still predicts NBA-style three-point keypoints, even on video_4's college court, so the homography template stays NBA; only the drawn line, the "beyond the arc" zone and 2 vs 3 points change ([events.md](events.md)). |
 | Speed | About 2.7 s per frame on the test CPU (a 77 s clip takes close to 2 h uncached). Options: a GPU, or running some detectors (court keypoints, number detection) on every 2nd–3rd frame. |
 
 ## 6. Accuracy of existing features
@@ -87,6 +87,7 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 | Faint numbers lose a digit | video_2's white #11 is labelled "#1" | Prefer a two-digit reading seen even once when the one-digit reading is one of its digits and the piece is short of readings |
 | Team from torso colour without a readable number | video_1 track 5: a blurred dark-jersey player against the light floor reads as the light team | Mask out floor-coloured pixels before taking the jersey colour |
 | False makes and wrong-team shots in scrambles | **Done** where the broadcast has a score graphic ([score_graphic.md](score_graphic.md)): makes, points and the scoring team come from the score's rises, and video_4's totals now match it | Without a graphic: the ball's size and motion near the rim to tell in front of the rim from behind it |
+| Stale shot position after a drive | video_4 at 56.5 s: #21 drives from the arc and shoots from about 4 m, but the shot is placed at 6.9 m, where she started the drive. With the college line that's a three; the score graphic corrects the points of makes, but not misses or the chart | Take the shooter's position from the frames just before the ball leaves the hands (ball rising toward the hoop), not from the last clean hold |
 | Makes not seen going in | A make counts only if the ball is seen above and then through the rim | **Solved by the score graphic** where there is one (video_4 at 28.2 s); otherwise use the inbound rule the other way: if the other team inbounds from the baseline right after a shot, it was probably a make |
 | Team possession after a make | It changes at the inbound, not at the make | Switch possession at the make |
 | Loose-ball recoveries count as passes | video_3: P8 knocked the ball loose and #8 collected it | Require the ball to fly (no long low bounce) between passer and receiver |
@@ -139,10 +140,9 @@ The items below are kept for reference.
 
 ## Order
 
-**Done:** sections 1, 2, 3, 4 and 7, scene cuts and replays from section 5, and ball detection.
+**Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. The league option for the three-point line (section 5).
-2. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
-3. Speed (section 5), when clips get longer.
-4. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.
+1. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
+2. Speed (section 5), when clips get longer.
+3. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

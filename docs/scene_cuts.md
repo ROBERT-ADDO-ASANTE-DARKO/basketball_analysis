@@ -4,7 +4,7 @@ Part of section 5 of [stats_roadmap.md](stats_roadmap.md). A broadcast cuts betw
 
 ```
 python main.py input_videos/video_4.mp4 --list-shots   # list the shots and which are live (about 1 min)
-python main.py input_videos/video_4.mp4 --shots        # analyse each live shot, then combine
+python main.py input_videos/video_4.mp4 --shots --league ncaa   # analyse each live shot, then combine
 ```
 
 Three steps:

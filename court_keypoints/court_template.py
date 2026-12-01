@@ -17,6 +17,11 @@ Keypoint layout (left half; the right half mirrors it):
     12,14 sideline hash marks 8.53 m (28 ft) from the baseline (far, near)
     13    top of the three-point arc
     15-17 center line: far sideline, center, near sideline
+
+The keypoints always follow the NBA three-point line, whatever the league: on video_4, a college
+court with its line at 6.75 m, the model still puts keypoints 19, 24 and 25 at 7.1-7.3 m from the
+rim (docs/events.md). So the homography template is NBA for every league; only the drawn line, the
+"beyond the arc" zone and 2 vs 3 points use the league's line (LEAGUES, three_point_line).
 """
 import math
 
@@ -36,6 +41,25 @@ CENTER_CIRCLE_RADIUS = 1.83
 
 # x where the three-point arc meets the straight corner lines
 THREE_CORNER_X = RIM_X + math.sqrt(THREE_RADIUS ** 2 - (MID_Y - THREE_CORNER_Y) ** 2)
+
+# Three-point line per league: (arc radius, distance of the straight corner lines from the rim),
+# in metres. NCAA men's since 2019-20 and women's since 2021-22 use the FIBA distances, as does
+# the WNBA. The template court stays NBA-sized (28.65 x 15.24 m); a FIBA court (28 x 15 m) differs
+# by under 0.4 m at the ends, less than the homography's error.
+LEAGUES = {
+    "nba": (THREE_RADIUS, MID_Y - THREE_CORNER_Y),   # 23.75 ft, 22 ft in the corners
+    "wnba": (6.75, 6.60),
+    "ncaa": (6.75, 6.60),                            # 22 ft 1.75 in, 21 ft 7.75 in in the corners
+    "fiba": (6.75, 6.60),
+}
+
+
+def three_point_line(league="nba"):
+    """(arc radius, corner y) for a league: corner y is the corner lines' distance from the far sideline."""
+    if league not in LEAGUES:
+        raise ValueError(f"Unknown league {league!r}; choose from {', '.join(LEAGUES)}")
+    radius, corner = LEAGUES[league]
+    return radius, MID_Y - corner
 
 _LEFT_HALF = {
     0: (0.0, 0.0),
@@ -70,35 +94,37 @@ RIM_KEYPOINTS = (6, 26)
 HOMOGRAPHY_KEYPOINTS = tuple(i for i in range(NUM_KEYPOINTS) if i not in RIM_KEYPOINTS)
 
 
-def court_lines(arc_points=40):
-    """Court markings as a list of polylines (N x 2 arrays, metres), for drawing."""
+def court_lines(arc_points=40, league="nba"):
+    """Court markings as a list of polylines (N x 2 arrays, metres), for drawing, with the league's three-point line."""
     L, W = COURT_LENGTH, COURT_WIDTH
     lines = [np.array([(0, 0), (L, 0), (L, W), (0, W), (0, 0)]),
              np.array([(L / 2, 0), (L / 2, W)])]
     t = np.linspace(0, 2 * np.pi, arc_points)
     lines.append(np.stack([L / 2 + CENTER_CIRCLE_RADIUS * np.cos(t), MID_Y + CENTER_CIRCLE_RADIUS * np.sin(t)], 1))
 
-    a = math.asin((MID_Y - THREE_CORNER_Y) / THREE_RADIUS)
+    radius, corner_y = three_point_line(league)
+    corner_x = RIM_X + math.sqrt(radius ** 2 - (MID_Y - corner_y) ** 2)
+    a = math.asin((MID_Y - corner_y) / radius)
     for side in (0, 1):
         def x(v):
             return L - v if side else v
         lines.append(np.array([(x(0), MID_Y - LANE_HALF_WIDTH), (x(FREE_THROW_X), MID_Y - LANE_HALF_WIDTH),
                                (x(FREE_THROW_X), MID_Y + LANE_HALF_WIDTH), (x(0), MID_Y + LANE_HALF_WIDTH)]))
         arc = np.linspace(-a, a, arc_points)
-        three = [(x(0), THREE_CORNER_Y), (x(THREE_CORNER_X), THREE_CORNER_Y)]
-        three += [(x(RIM_X + THREE_RADIUS * math.cos(v)), MID_Y - THREE_RADIUS * math.sin(-v)) for v in arc]
-        three += [(x(THREE_CORNER_X), W - THREE_CORNER_Y), (x(0), W - THREE_CORNER_Y)]
+        three = [(x(0), corner_y), (x(corner_x), corner_y)]
+        three += [(x(RIM_X + radius * math.cos(v)), MID_Y - radius * math.sin(-v)) for v in arc]
+        three += [(x(corner_x), W - corner_y), (x(0), W - corner_y)]
         lines.append(np.array(three))
     return [l.astype(np.float32) for l in lines]
 
 
-def court_regions(arc_points=40):
+def court_regions(arc_points=40, league="nba"):
     """
     Painted areas as closed polygons (N x 2 arrays, metres), for filling:
         "lanes":             the two lanes (the paint), each closed along its baseline
         "three_point_areas": the area inside each three-point line, closed along its baseline
         "center_circle":     the centre circle
     """
-    lines = court_lines(arc_points)
+    lines = court_lines(arc_points, league)
     # court_lines order: boundary, centre line, centre circle, then lane and three-point line per side
     return {"lanes": [lines[3], lines[5]], "three_point_areas": [lines[4], lines[6]], "center_circle": lines[2]}

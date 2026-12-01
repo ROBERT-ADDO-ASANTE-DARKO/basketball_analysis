@@ -9,13 +9,13 @@ from drawers import MinimapDrawer
 
 
 def draw_team_heatmaps(positions, player_assignment, court_colors, team_colors, output_path,
-                       scale=25, padding=25, sigma_m=1.0, alpha=0.75):
+                       scale=25, padding=25, sigma_m=1.0, alpha=0.75, league="nba"):
     """
     positions:         per frame {track_id: (x, y) metres} (drawers.positions_by_frame)
     player_assignment: per frame {track_id: team}; each position counts for its team in that frame
     Writes one image with a court per team, side by side, and returns it.
     """
-    court = MinimapDrawer(team_colors, court_colors=court_colors, scale=scale, padding=padding)
+    court = MinimapDrawer(team_colors, court_colors=court_colors, scale=scale, padding=padding, league=league)
     panels = []
     for team in (1, 2):
         heat = np.zeros((court.height, court.width), np.float32)

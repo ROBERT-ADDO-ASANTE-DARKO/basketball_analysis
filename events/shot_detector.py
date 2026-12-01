@@ -9,7 +9,7 @@ turnover). See docs/events.md.
 - shooter: the last player to hold the ball before the attempt
 - make: within the attempt, the ball is seen above the rim and later below it, inside the rim's width
 - 2 or 3 points: the shooter's court position just before the shot (at most 0.5 s before the ball
-  reaches the hoop, and not before the last hold), against the three-point line
+  reaches the hoop, and not before the last hold), against the league's three-point line
 - rebound: after a shot that isn't a make, the first player to hold the ball within rebound_s:
   offensive for the shooter's team, defensive for the other
 """
@@ -17,21 +17,23 @@ import math
 
 import numpy as np
 
-from court_keypoints.court_template import COURT_LENGTH, MID_Y, RIM_X, THREE_CORNER_Y, THREE_RADIUS
+from court_keypoints.court_template import COURT_LENGTH, MID_Y, RIM_X, three_point_line
 
 
-def is_three(xy):
-    """True if a court position (metres) is beyond the three-point line of the nearer basket."""
+def is_three(xy, league="nba"):
+    """True if a court position (metres) is beyond the league's three-point line of the nearer basket."""
+    radius, corner_y = three_point_line(league)
     x, y = xy
     dx = min(x, COURT_LENGTH - x)
-    if abs(y - MID_Y) >= MID_Y - THREE_CORNER_Y:          # corner: beyond the straight line
+    if abs(y - MID_Y) >= MID_Y - corner_y:                # corner: beyond the straight line
         return True
-    return math.hypot(dx - RIM_X, y - MID_Y) > THREE_RADIUS
+    return math.hypot(dx - RIM_X, y - MID_Y) > radius
 
 
 class ShotDetector:
-    def __init__(self, fps, join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0, max_flight_s=0.5):
+    def __init__(self, fps, league="nba", join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0, max_flight_s=0.5):
         self.fps = fps
+        self.league = league
         self.max_flight = int(round(max_flight_s * fps))
         self.inbound = int(round(inbound_s * fps))
         self.max_flyby = int(round(max_flyby_s * fps))
@@ -138,7 +140,7 @@ class ShotDetector:
                 xy = positions[f].get(shooter["holder"])
                 if xy is not None:
                     break
-            points = (3 if is_three(xy) else 2) if xy is not None else None
+            points = (3 if is_three(xy, self.league) else 2) if xy is not None else None
             events.append({"type": "shot", "frame": a["start"], "end": a["end"], "shooter": shooter["holder"],
                            "team": shooter["team"], "made": made, "points": points, "release": release, "ignore": ignore,
                            "xy": None if xy is None else (float(xy[0]), float(xy[1]))})

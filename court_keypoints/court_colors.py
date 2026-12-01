@@ -21,7 +21,7 @@ def _inside(polygon, points):
     return np.array([cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= 0 for x, y in points])
 
 
-def _region_grid(grid_step, apron_band):
+def _region_grid(grid_step, apron_band, league="nba"):
     """Court points (metres) and their region name."""
     xs = np.arange(-apron_band[1], COURT_LENGTH + apron_band[1] + 1e-6, grid_step)
     ys = np.arange(-apron_band[1], COURT_WIDTH + apron_band[1] + 1e-6, grid_step)
@@ -33,7 +33,7 @@ def _region_grid(grid_step, apron_band):
     outside = np.hypot(np.maximum.reduce([-x, x - COURT_LENGTH, np.zeros_like(x)]),
                        np.maximum.reduce([-y, y - COURT_WIDTH, np.zeros_like(y)]))
 
-    regions = court_regions()
+    regions = court_regions(league=league)
     lane = np.zeros(len(points), bool)
     for polygon in regions["lanes"]:
         lane |= _inside(polygon, points)
@@ -53,7 +53,7 @@ def _region_grid(grid_step, apron_band):
 
 
 def sample_court_colors(video_frames, homographies, occluders, frame_step=5, grid_step=0.25,
-                        apron_band=(0.15, 0.5), min_samples=200, same_as_floor=12.0):
+                        apron_band=(0.15, 0.5), min_samples=200, same_as_floor=12.0, league="nba"):
     """
     video_frames: the frames.
     homographies: image -> court per frame (or None), preferably fresh fits only (max_hold=0).
@@ -64,7 +64,7 @@ def sample_court_colors(video_frames, homographies, occluders, frame_step=5, gri
     "three_point_area" is None when it's within same_as_floor (Lab distance) of the floor:
     most courts don't paint it.
     """
-    points, names = _region_grid(grid_step, apron_band)
+    points, names = _region_grid(grid_step, apron_band, league)
     samples = {name: [] for name in set(names)}
     h, w = video_frames[0].shape[:2]
 

@@ -51,7 +51,7 @@ Checked on contact sheets: the new frames are mostly the real ball (dribbles, in
 - **Shooter:** the last holder before the attempt.
 - **Make:** within the attempt, the ball is seen above the rim and later below it, inside the rim's width.
 - **Who inbounds after a make:** the other team. If the shooter's own team has the ball next (within 8 s), the shooter is wrong: in a crowded drive the ball sat in a defender's box. The make goes to the last holder from the other team, and the defenders' touches since then aren't possessions (video_4 at 55–57 s: red defenders "held" white #21's layup, which first read as a steal, a pass and a red basket).
-- **Shot position, 2 or 3 points:** the shooter's court position just before the shot, at most 0.5 s before the ball reaches the hoop and not before their last hold. This is checked against the three-point line (NBA geometry; see [video_4_test.md](video_4_test.md)). The last hold alone can be stale: in a contested drive the defenders' touches are discarded, and the shooter's last clean hold may be at the start of the drive.
+- **Shot position, 2 or 3 points:** the shooter's court position just before the shot, at most 0.5 s before the ball reaches the hoop and not before their last hold. This is checked against the three-point line of the league given with `--league` (below). The last hold alone can be stale: in a contested drive the defenders' touches are discarded, and the shooter's last clean hold may be at the start of the drive.
 - **Assist:** a made shot is assisted by the latest pass to the shooter, if the shooter caught it at most 3 s before the shot and nothing else happened to the ball in between: no other pass or turnover (`events/assists.py`).
 - **Rebound:** after a shot that isn't a make, the first holder within 3 s; offensive for the shooter's team, defensive for the other.
 
@@ -115,3 +115,26 @@ Checked by eye, frame by frame, around every event and every change of holder:
 - **Crowd look-alikes:** while the real ball is undetected, the ball marker can sit on a spot in the crowd for a moment. Possession isn't affected.
 - **Assists are untested on real footage:** none of the test clips has an assisted basket (both makes are unassisted), so the rule is checked only on synthetic event sequences.
 - **Shot positions depend on identity:** in video_4 at 55–56 s the tracker's "#21" box moved to another player during the collision on the drive. The make is still credited to #21, through the inbound rule, but the chart places it where that other player was, near the arc instead of at the rim.
+
+## Three-point line by league
+
+`main.py --league nba|wnba|ncaa|fiba` (default `nba`) picks the three-point line (`LEAGUES` in `court_keypoints/court_template.py`):
+
+| League | Arc from the rim | Corners |
+|---|---|---|
+| NBA | 7.24 m (23 ft 9 in) | 6.71 m (22 ft) |
+| WNBA, NCAA (men since 2019–20, women since 2021–22), FIBA | 6.75 m (22 ft 1.75 in) | 6.60 m (21 ft 7.75 in) |
+
+It sets 2 vs 3 points from the shot position, the "beyond the arc" court zone, the court-colour regions, and the line on the minimap, heatmaps and shot chart.
+
+**The homography template stays NBA for every league.** The court keypoint model was trained on NBA courts and predicts its three-point keypoints where an NBA arc would be, even on a college court. With the homography fitted on the other keypoints, the predicted arc keypoints land at these median distances from the rim:
+
+| Clip | Arc keypoints, distance from the rim |
+|---|---|
+| video_4 (college, line at 6.75 m) | 7.13–7.34 m |
+| video_1–3, SportsMOT clip (NBA) | 6.98–7.64 m |
+
+The NBA template is 7.24 m. A FIBA court is also smaller (28 × 15 m), but by under 0.4 m at each end, less than the homography's error, so the court stays NBA-sized.
+
+**video_4 with `--league ncaa`:** shot counts and points are unchanged (Texas 6/8 for 12, Ohio State 2/2 for 4), and players' time beyond the arc rises by up to 3 s each. One make changed on position: #21 at 56.5 s is placed 6.89 m from the rim, beyond the college line, so it came out as a three, and the score graphic corrected it to 2. The video shows why: she caught the ball at the arc, drove, and shot from about 4 m. The position is stale, not the line (roadmap section 6).
+

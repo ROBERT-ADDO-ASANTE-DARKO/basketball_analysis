@@ -1,6 +1,6 @@
 # Minimap
 
-The output video has a minimap at the top centre: an NBA court diagram with a dot for every player and referee. Players are colored by team (blue for team 1, red for team 2, gray before a team is known), the same as the ellipses in the main view. Referees are yellow and labeled `R0`, `R1`, …. Each player's dot shows their jersey number where it was read ([player_identity.md](player_identity.md)), and is blank otherwise. The far sideline is at the top, as in the broadcast view.
+The output video has a minimap at the top centre: a court diagram, with the three-point line of the league given with `--league` ([events.md](events.md)), and a dot for every player and referee. Players are colored by team (blue for team 1, red for team 2, gray before a team is known), the same as the ellipses in the main view. Referees are yellow and labeled `R0`, `R1`, …. Each player's dot shows their jersey number where it was read ([player_identity.md](player_identity.md)), and is blank otherwise. The far sideline is at the top, as in the broadcast view.
 
 ## Court colors
 
