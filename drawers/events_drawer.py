@@ -203,7 +203,9 @@ class EventsDrawer:
             if e["type"] == "pass":
                 p, q = positions[e["release"]].get(e["from"]), positions[e["catch"]].get(e["to"])
             elif e["type"] == "shot":
-                p = positions[e["release"]].get(e["shooter"]) if 0 <= e["release"] < num_frames else None
+                p = e.get("xy")
+                if p is None and 0 <= e["release"] < num_frames:
+                    p = positions[e["release"]].get(e["shooter"])
                 q = None if p is None else ((RIM_X, MID_Y) if p[0] < COURT_LENGTH / 2 else (COURT_LENGTH - RIM_X, MID_Y))
             else:
                 continue

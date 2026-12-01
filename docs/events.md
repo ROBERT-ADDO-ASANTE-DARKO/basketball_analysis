@@ -52,6 +52,7 @@ Checked on contact sheets: the new frames are mostly the real ball (dribbles, in
 - **Make:** within the attempt, the ball is seen above the rim and later below it, inside the rim's width.
 - **Who inbounds after a make:** the other team. If the shooter's own team has the ball next (within 8 s), the shooter is wrong: in a crowded drive the ball sat in a defender's box. The make goes to the last holder from the other team, and the defenders' touches since then aren't possessions (video_4 at 55–57 s: red defenders "held" white #21's layup, which first read as a steal, a pass and a red basket).
 - **Shot position, 2 or 3 points:** the shooter's court position just before the shot, at most 0.5 s before the ball reaches the hoop and not before their last hold. This is checked against the three-point line of the league given with `--league` (below). The last hold alone can be stale: in a contested drive the defenders' touches are discarded, and the shooter's last clean hold may be at the start of the drive.
+- **Shooter at the ball at the release:** if the shooter's box isn't at the ball in any real ball detection during the 1 s before the attempt, the track identities are wrong at the release, and the shot goes to the box that was (below).
 - **Assist:** a made shot is assisted by the latest pass to the shooter, if the shooter caught it at most 3 s before the shot and nothing else happened to the ball in between: no other pass or turnover (`events/assists.py`).
 - **Rebound:** after a shot that isn't a make, the first holder within 3 s; offensive for the shooter's team, defensive for the other.
 
@@ -136,5 +137,32 @@ It sets 2 vs 3 points from the shot position, the "beyond the arc" court zone, t
 
 The NBA template is 7.24 m. A FIBA court is also smaller (28 × 15 m), but by under 0.4 m at each end, less than the homography's error, so the court stays NBA-sized.
 
-**video_4 with `--league ncaa`:** shot counts and points are unchanged (Texas 6/8 for 12, Ohio State 2/2 for 4), and players' time beyond the arc rises by up to 3 s each. One make changed on position: #21 at 56.5 s is placed 6.89 m from the rim, beyond the college line, so it came out as a three, and the score graphic corrected it to 2. The video shows why: she caught the ball at the arc, drove, and shot from about 4 m. The position is stale, not the line (roadmap section 6).
+**video_4 with `--league ncaa`:** shot counts and points are unchanged (Texas 6/8 for 12, Ohio State 2/2 for 4), and players' time beyond the arc rises by up to 3 s each. One make changed on position: the 56.5 s basket was given to #21 at 6.89 m from the rim, beyond the college line, so it came out as a three, and the score graphic corrected it to 2. The video showed the shooter was wrong, not the line: see the next section.
+
+## Shooter at the ball at the release
+
+The shooter is the last holder before the attempt. In a crowded drive that can be the wrong player, with the shot placed where that player was standing.
+
+**video_4 at 56.5 s:**
+1. #21 passed to a teammate at the top of the arc whose number was never read.
+2. The teammate drove into three Ohio State defenders. Her track was lost as she reached them.
+3. During the drive the ball sat only in the defenders' boxes. Then, in the frames before the layup, a defender's track moved onto her: her white jersey shows in it for 0.4 s, too short and mixed with red to split the track (docs/player_identity.md).
+4. Every holder after #21 was an Ohio State player. After a make, the rule for the scoring team's last holder gave the basket to #21, at her own spot 6.9 m out. The layup was from 0.7 m.
+
+**The check** (`ShotDetector._release_holder`):
+1. The shooter's box should be within reach of the ball, by the same test as possession, in at least one real ball detection during the 1 s before the attempt.
+2. If it isn't, the shot goes to the latest box at the ball for at least 3 detections in a row. Its court position at that moment becomes the shot position.
+3. The shooter becomes that box's player if they're on the shooting team. Otherwise the shooter is unknown, and the shot still counts for the team. A defender's box at the ball is in the right place, usually because the shooter is inside it, but it isn't the shooter.
+4. Only real detections count. Across a long gap the interpolated ball sweeps across the frame: at 28.2 s it passed white #9's box near the basket, and the check first gave #21's jumper to #9.
+
+**Results:**
+
+| Clip | Result |
+|---|---|
+| video_1–3 | No change |
+| video_4, 56.5 s | Unknown Texas player, 0.7 m from the rim, was #21 at 6.9 m. Confirmed on the video |
+| video_4, 33.8 s | Unknown Texas player under the rim, was P7. On the video the basket is a putback by a Texas player among three defenders; P7 had only brought the ball up 2 s earlier |
+| video_4, 28.2 s | Still #21, correct: she hit the jumper. The 28.2 s time is when the ball was next seen near the hoop |
+
+**Remaining:** the real shooter at 56.5 s was in view until her track was lost. Recovering her needs her track joined across the gap, the same problem as joining unnumbered pieces (roadmap section 6).
 

@@ -6,7 +6,11 @@ turnover). See docs/events.md.
 - shot attempt: the ball (a real detection, not an interpolated position) comes near the hoop box:
   within half a box width either side, from 1.5 box heights above it to half a box height below.
   Frames within 0.5 s of each other form one attempt.
-- shooter: the last player to hold the ball before the attempt
+- shooter: the last player to hold the ball before the attempt, if their box is at the ball just
+  before the attempt. If not, the track identities are wrong at the release: in a crowded drive the
+  shooter's track is lost and a defender's track moves onto her (video_4 at 56.5 s). The shot then
+  goes to the box holding the ball at the release: its player if on the shooting team, otherwise
+  an unknown shooter of that team, placed at that box
 - make: within the attempt, the ball is seen above the rim and later below it, inside the rim's width
 - 2 or 3 points: the shooter's court position just before the shot (at most 0.5 s before the ball
   reaches the hoop, and not before the last hold), against the league's three-point line
@@ -17,6 +21,7 @@ import math
 
 import numpy as np
 
+from ball_possession import BallPossessionDetector
 from court_keypoints.court_template import COURT_LENGTH, MID_Y, RIM_X, three_point_line
 
 
@@ -31,8 +36,12 @@ def is_three(xy, league="nba"):
 
 
 class ShotDetector:
-    def __init__(self, fps, league="nba", join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0, max_flight_s=0.5):
+    def __init__(self, fps, league="nba", join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0, max_flight_s=0.5,
+                 release_s=1.0, min_release_frames=3):
         self.fps = fps
+        self.release = int(round(release_s * fps))       # how long before the attempt the shooter must be at the ball
+        self.min_release_frames = min_release_frames      # frames in a row at the ball, so a fly-by doesn't count
+        self.reach = BallPossessionDetector()
         self.league = league
         self.max_flight = int(round(max_flight_s * fps))
         self.inbound = int(round(inbound_s * fps))
@@ -64,10 +73,39 @@ class ShotDetector:
                     break
         return out
 
-    def detect(self, ball_tracks, ball_detected, hoop_boxes, stretches, positions):
+    def _release_holder(self, start, holder, ball_tracks, ball_detected, player_tracks):
         """
-        stretches: holder stretches in order, fly-bys removed (PassDetector.holder_stretches)
-        positions: per frame {player ID: (x, y) metres}
+        Check the shooter against the boxes at the ball in the release_s seconds before an attempt
+        that starts at frame `start`. Returns None if `holder`'s box was at the ball (or there's
+        nothing to go on), else (player ID, frame): the latest player at the ball for at least
+        min_release_frames detections in a row, and the last of those frames.
+        Only real detections count: across a long gap the interpolated ball can sweep past anyone
+        (video_4 at 28.2 s: it crossed white #9's box, and #21's jumper went to #9).
+        """
+        at_ball = []                               # (frame, [player IDs within reach, nearest first])
+        for f in range(max(0, start - self.release), min(start, len(ball_tracks) - 1) + 1):
+            ball = ball_tracks[f].get(1, {}).get("bbox")
+            if ball is not None and ball_detected[f]:
+                at_ball.append((f, [pid for _, pid in self.reach.candidates(player_tracks[f], ball)]))
+        if any(holder in pids for _, pids in at_ball):
+            return None
+        run_pid, run_len, run_end = None, 0, None
+        for f, pids in reversed(at_ball):          # latest first
+            top = pids[0] if pids else None
+            if top is not None and top == run_pid:
+                run_len += 1
+            else:
+                run_pid, run_len, run_end = top, 1, f
+            if run_pid is not None and run_len >= self.min_release_frames:
+                return run_pid, run_end
+        return None
+
+    def detect(self, ball_tracks, ball_detected, hoop_boxes, stretches, positions, player_tracks=None, player_teams=None):
+        """
+        stretches:     holder stretches in order, fly-bys removed (PassDetector.holder_stretches)
+        positions:     per frame {player ID: (x, y) metres}
+        player_tracks: per frame {player ID: {"bbox"}}, and player_teams {player ID: team}: optional,
+                       to check the shooter is at the ball at the release
 
         Returns a time-ordered list of events:
             {"type": "shot", "frame", "end", "shooter", "team", "made" (bool), "points" (2, 3 or None)}
@@ -130,6 +168,23 @@ class ShotDetector:
                         ignore += [(s["holder"], s["start"]) for s in before[k + 1:] if s["team"] == shooter["team"]]
                         shooter = before[k]
             release = min(shooter["end"] - 1, a["start"])
+            # The shooter's box must be at the ball just before the attempt; if it isn't, the shot
+            # goes to the box that was (see the module docstring)
+            moved = None
+            if player_tracks is not None and shooter["end"] < a["start"] - self.release:
+                moved = self._release_holder(a["start"], shooter["holder"], ball_tracks, ball_detected, player_tracks)
+            if moved is not None:
+                pid, release = moved
+                same_team = player_teams is not None and player_teams.get(pid) == shooter["team"]
+                shooter = dict(shooter, holder=pid if same_team else None)
+                xy = positions[release].get(pid) if release < len(positions) else None
+                points = (3 if is_three(xy, self.league) else 2) if xy is not None else None
+                events.append({"type": "shot", "frame": a["start"], "end": a["end"], "shooter": shooter["holder"],
+                               "team": shooter["team"], "made": made, "points": points, "release": release,
+                               "ignore": ignore, "xy": None if xy is None else (float(xy[0]), float(xy[1])),
+                               "release_box": pid})
+                self._add_rebound(events, a, shooter, made, stretches, ignore)
+                continue
             # Where the shot was taken from: the shooter's position at most max_flight before the ball
             # reaches the hoop. The release frame alone can be stale: in a contested drive, the
             # defenders' touches are discarded and the shooter's last clean hold was at the start of
@@ -144,14 +199,19 @@ class ShotDetector:
             events.append({"type": "shot", "frame": a["start"], "end": a["end"], "shooter": shooter["holder"],
                            "team": shooter["team"], "made": made, "points": points, "release": release, "ignore": ignore,
                            "xy": None if xy is None else (float(xy[0]), float(xy[1]))})
-            if not made:
-                after = [s for s in stretches if (s["holder"], s["start"]) not in ignore and s["start"] > a["end"]
-                         and s["end"] - s["start"] >= self.max_flyby // 2 and s["start"] - a["end"] <= self.rebound
-                         and s["holder"] is not None]
-                # The shooter's own stretch can run past the attempt (a layup still in hand); skip it
-                after = [s for s in after if not (s["holder"] == shooter["holder"] and s["start"] <= a["end"] + 1)]
-                if after and after[0]["team"] is not None:
-                    r = after[0]
-                    events.append({"type": "rebound", "frame": r["start"], "player": r["holder"], "team": r["team"],
-                                   "offensive": r["team"] == shooter["team"], "shot": a["start"]})
+            self._add_rebound(events, a, shooter, made, stretches, ignore)
         return events
+
+    def _add_rebound(self, events, a, shooter, made, stretches, ignore):
+        """After a miss, the first holder within rebound_s: offensive for the shooter's team, defensive otherwise."""
+        if made:
+            return
+        after = [s for s in stretches if (s["holder"], s["start"]) not in ignore and s["start"] > a["end"]
+                 and s["end"] - s["start"] >= self.max_flyby // 2 and s["start"] - a["end"] <= self.rebound
+                 and s["holder"] is not None]
+        # The shooter's own stretch can run past the attempt (a layup still in hand); skip it
+        after = [s for s in after if not (s["holder"] == shooter["holder"] and s["start"] <= a["end"] + 1)]
+        if after and after[0]["team"] is not None:
+            r = after[0]
+            events.append({"type": "rebound", "frame": r["start"], "player": r["holder"], "team": r["team"],
+                           "offensive": r["team"] == shooter["team"], "shot": a["start"]})

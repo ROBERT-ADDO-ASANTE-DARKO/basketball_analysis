@@ -132,7 +132,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
 
     # Shots (the ball near the hoop), makes and rebounds, then passes and turnovers from the order of
     # ball holders; a change of holder across a shot is a rebound or an inbound, not a turnover
-    shots = ShotDetector(fps, league).detect(ball_tracks, ball_detected, hoop_boxes, stretches, player_positions)
+    shots = ShotDetector(fps, league).detect(ball_tracks, ball_detected, hoop_boxes, stretches, player_positions,
+                                              player_tracks, player_teams)
     # The score graphic decides makes, points and the scoring team (events/score_graphic.py). It's
     # read over the whole video, since it shows a basket 2-5 s late, possibly after a cut.
     regions = score_regions(input_video_path)
@@ -285,7 +286,10 @@ def print_events(events, labels, fps):
             result = "made" if e["made"] else "missed or not seen going in"
             kind = f"{e['points']}-point " if e["points"] else ""
             assist = f", assist by {name(e['assist'])}" if e.get("assist") is not None else ""
-            who = name(e["shooter"]) if e["shooter"] is not None else "an unseen shooter"
+            if e["shooter"] is not None:
+                who = name(e["shooter"])
+            else:
+                who = "an unseen shooter" if e.get("score") == "unseen" else "an unknown player"
             source = {"unseen": " (score graphic only)", "confirmed": " (score graphic)"}.get(e.get("score"), "")
             print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {who} (Team {e['team']}), {result}{assist}{source}")
         elif e["type"] == "possession":

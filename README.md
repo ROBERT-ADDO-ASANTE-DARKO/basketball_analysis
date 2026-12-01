@@ -75,8 +75,7 @@ This was developed and checked on four short clips: three NBA possessions of 4â€
 
 - **Only what the camera sees.** Players out of view aren't tracked, so team spacing and pressure are "among the players in view", and distances undercount.
 - **Identity needs a readable number.** Players whose number is never read stay as separate pieces (`P7`) and can't be matched across scene cuts.
-- **Scrambles under the basket.** In a crowd, the ball can sit in a defender's box, which confuses possession and the shooter. The score graphic fixes makes and the scoring team, but the shooter it picks is a guess.
-- **Shot position after a drive.** The shot is placed where the shooter last held the ball cleanly, which after a contested drive can be where the drive started, so 2 vs 3 points from position can be wrong. The score graphic corrects the points of makes.
+- **Scrambles under the basket.** In a crowd, the ball can sit in a defender's box, and the tracker can lose the shooter among defenders. The score graphic fixes makes and the scoring team, and the shot is placed where the ball was, but the shooter may be unknown (`?`) or a guess.
 - **Ball height is unknown.** With one camera, a lob and a bounce pass look alike, and out-of-bounds passes aren't detected.
 
 [docs/stats_roadmap.md](docs/stats_roadmap.md) tracks what's done, the known issues and what's next, including testing on the longer [SportsMOT](https://github.com/MCG-NJU/SportsMOT) clips.
