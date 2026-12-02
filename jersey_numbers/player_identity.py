@@ -7,10 +7,14 @@ frame comes back under a new ID. This module:
 2. splits tracks where the jersey team changes or the confident readings change number (ID swaps)
 3. labels each piece with its team and number
 4. merges pieces with the same team and number into one player, if they never overlap in time
-5. re-keys the tracks by player
+5. joins pieces that continue each other on the court: one ends and another of the same team
+   starts soon after, close by, wearing that team's jersey at both ends (mostly unnumbered pieces:
+   a player lost for a moment in a crowd or at the frame edge and picked up under a new ID)
+6. re-keys the tracks by player
 
 See docs/player_identity.md.
 """
+import math
 from collections import Counter, defaultdict
 
 import cv2
@@ -142,7 +146,14 @@ def _segment_numbers(reads, penalty):
 
 class PlayerIdentifier:
     def __init__(self, fps, min_conf=0.7, team_window_s=0.5, min_team_run_s=0.5, max_occlusion_s=1.0,
-                 crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2):
+                 crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2,
+                 join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5):
+        self.fps = fps
+        self.join_gap = join_gap_s * fps              # longest gap between two pieces that are joined
+        self.join_base_m = join_base_m                # distance allowed across a join: base + speed x gap
+        self.join_speed = join_speed
+        self.join_edge_frames = join_edge_frames      # frames at each end of a join whose position is compared
+        self.join_jersey = max(1, int(round(join_jersey_s * fps)))   # frames at each end whose jersey is checked
         self.min_conf = min_conf                                  # readings below this are ignored
         self.team_window = max(1, int(round(team_window_s * fps))) | 1   # odd, centered
         self.min_team_run = max(1, int(round(min_team_run_s * fps)))
@@ -349,8 +360,10 @@ class PlayerIdentifier:
 
     # --- everything -----------------------------------------------------------------------------
 
-    def identify(self, video_frames, player_tracks, readings, team_assigner):
+    def identify(self, video_frames, player_tracks, readings, team_assigner, homographies=None):
         """
+        homographies: image -> court per frame; with them, pieces that continue each other on the
+        court are joined (join()).
         Returns (player_tracks keyed by player ID, {player ID: {"team", "number", "tracks"}},
         per-frame team assignment {player ID: team}, pieces).
         """
@@ -378,7 +391,134 @@ class PlayerIdentifier:
                     assignment[f][pid] = piece["team"]
         for info in players.values():
             info["tracks"] = sorted(set(info["tracks"]))
+        if homographies is not None:
+            tracks, players, assignment = self.join(video_frames, tracks, players, assignment, homographies, team_assigner)
         return tracks, players, assignment, pieces
+
+    # --- 5. join pieces that continue each other ------------------------------------------------
+
+    def _join_cost(self, positions, a, a_frames, b, b_frames):
+        """
+        Distance between a's court position at its frames nearest the join and b's, as a share of
+        the distance allowed (join_base_m + join_speed x the gap): at most 1 to join. None if
+        either side has no position near the join.
+        """
+        fa, fb = max(a_frames), min(b_frames)
+        pa = [f for f in positions[a] if fa - self.join_edge_frames <= f <= fa]
+        pb = [f for f in positions[b] if fb <= f <= fb + self.join_edge_frames]
+        if not pa or not pb:
+            return None
+        pa, pb = max(pa), min(pb)
+        allowed = self.join_base_m + self.join_speed * (pb - pa) / self.fps
+        return math.dist(positions[a][pa], positions[b][pb]) / allowed
+
+    def join(self, video_frames, tracks, players, assignment, homographies, team_assigner):
+        """
+        Join players whose pieces continue each other (step 5 of the module docstring). Player B
+        joins player A if:
+        - same team, and not two different numbers
+        - they overlap in at most max_overlap_frames frames
+        - B starts at most join_gap after A's last frame before it, and A's position there and B's
+          first are within join_base_m + join_speed x the gap. If A comes back within join_gap after
+          B ends, the same holds for B's end and A's return (B filled a gap in A).
+        - the jersey within join_jersey_s of each end of the join is mostly that team's. A piece's
+          team is a vote over all its frames, and a box that has just moved onto an opponent still
+          shows the opponent's jersey there (video_1: a navy piece and a white one, both labelled
+          team 1). Not just the last few frames: a track often breaks because an opponent passed
+          in front, and those frames show the opponent's jersey (SportsMOT: a correct join refused).
+        The best pair (lowest distance share) is joined first, then the candidates are recomputed.
+        A numbered player keeps its ID; otherwise the longer one does.
+        Returns (tracks, players, assignment) re-keyed by the surviving IDs.
+        """
+        from court_keypoints import court_positions   # here, to keep jersey_numbers importable on its own
+
+        frames = defaultdict(set)
+        for f, fr in enumerate(tracks):
+            for pid in fr:
+                frames[pid].add(f)
+        positions = defaultdict(dict)
+        for pid, samples in court_positions(tracks, homographies).items():
+            positions[pid].update(samples)
+        info = {pid: {"team": p["team"], "number": p["number"]} for pid, p in players.items()}
+        owner = {pid: pid for pid in players}           # original ID -> surviving ID
+        jersey_cache = {}
+
+        def jersey(pid, f):
+            """Team of the jersey in pid's box in frame f (None if the crop is unusable)."""
+            if (pid, f) not in jersey_cache:
+                original = next(o for o in owner if owner[o] == pid and o in tracks[f])
+                color = team_assigner.get_player_color(video_frames[f], tracks[f][original]["bbox"])
+                jersey_cache[(pid, f)] = team_assigner.classify_color(color) if color is not None else None
+            return jersey_cache[(pid, f)]
+
+        def jersey_ok(pid, edge, team):
+            votes = Counter(t for t in (jersey(pid, f) for f in edge) if t is not None)
+            return votes[team] * 2 >= sum(votes.values())
+
+        rejected = set()
+        self.joins = []                                 # (kept ID, joined ID, distance share) for the console
+        self.rejected_joins = []                        # (A, B) refused on the jersey check
+        while True:
+            candidates = []
+            alive = list(info)
+            for b in alive:
+                b_frames = sorted(frames[b])
+                b_start, b_end = b_frames[0], b_frames[-1]
+                for a in alive:
+                    team = info[a]["team"]
+                    if a == b or team is None or info[b]["team"] != team or (a, b) in rejected:
+                        continue
+                    if info[a]["number"] and info[b]["number"] and info[a]["number"] != info[b]["number"]:
+                        continue
+                    if len(frames[a] & frames[b]) > self.max_overlap_frames:
+                        continue
+                    before = sorted(f for f in frames[a] if f < b_start)
+                    if not before or b_start - before[-1] > self.join_gap:
+                        continue
+                    cost = self._join_cost(positions, a, before, b, b_frames)
+                    if cost is None or cost > 1:
+                        continue
+                    edges = [(a, before[-self.join_jersey:]), (b, b_frames[:self.join_jersey])]
+                    after = sorted(f for f in frames[a] if f > b_end)
+                    if after and after[0] - b_end <= self.join_gap:
+                        back = self._join_cost(positions, b, b_frames, a, after)
+                        if back is None or back > 1:
+                            continue
+                        cost = max(cost, back)
+                        edges += [(b, b_frames[-self.join_jersey:]), (a, after[:self.join_jersey])]
+                    candidates.append((cost, a, b, team, edges))
+            if not candidates:
+                break
+            cost, a, b, team, edges = min(candidates, key=lambda c: c[0])
+            if not all(jersey_ok(pid, edge, team) for pid, edge in edges):
+                rejected.add((a, b))
+                self.rejected_joins.append((a, b))
+                continue
+            if not info[a]["number"] and (info[b]["number"] or len(frames[b]) > len(frames[a])):
+                a, b = b, a
+            self.joins.append((a, b, cost))
+            frames[a] |= frames.pop(b)
+            positions[a].update(positions.pop(b, {}))
+            info[a]["number"] = info[a]["number"] or info[b]["number"]
+            del info[b]
+            for o in owner:
+                if owner[o] == b:
+                    owner[o] = a
+
+        # Re-key, renumbering by first appearance as merge() does
+        first = sorted(info, key=lambda pid: min(frames[pid]))
+        renumber = {old: new for new, old in enumerate(first)}
+        new_id = {o: renumber[owner[o]] for o in owner}
+        tracks = [{new_id[pid]: v for pid, v in fr.items()} for fr in tracks]
+        assignment = [{new_id[pid]: v for pid, v in fr.items()} for fr in assignment]
+        joined = {}
+        for o, p in players.items():
+            survivor = info[owner[o]]
+            n = joined.setdefault(new_id[o], {"team": survivor["team"], "number": survivor["number"], "tracks": set()})
+            n["tracks"] |= set(p.get("tracks", []))
+        for p in joined.values():
+            p["tracks"] = sorted(p["tracks"])
+        return tracks, joined, assignment
 
 
 def player_labels(players):

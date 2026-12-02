@@ -24,7 +24,7 @@ The console also prints the players found, every stretch of possession, every ev
 1. **Detection and tracking.** A YOLO model detects players, referees, the ball and the hoop, and ByteTrack follows each person across frames.
 2. **Court mapping.** A YOLO pose model finds 33 court landmarks per frame, and a homography maps image pixels to court metres. Frames with an unreliable fit are rejected, and people off the court (crowd, bench, staff) are dropped ([court_filter.md](docs/court_filter.md), [minimap.md](docs/minimap.md)).
 3. **Teams.** Jersey colours are clustered into the two teams ([team_assignment.md](docs/team_assignment.md)).
-4. **Player identity.** Jersey numbers are detected by a YOLO model and read by [PARSeq](https://github.com/baudm/parseq), used zero-shot with digits only. A track is split where it jumps to another player, and pieces showing the same team and number are joined ([player_identity.md](docs/player_identity.md)).
+4. **Player identity.** Jersey numbers are detected by a YOLO model and read by [PARSeq](https://github.com/baudm/parseq), used zero-shot with digits only. A track is split where it jumps to another player. Pieces showing the same team and number are joined, and so are pieces that continue each other on the court within a short gap ([player_identity.md](docs/player_identity.md)).
 5. **Ball and possession.** The ball's path is chosen among several candidates per frame, ignoring objects that stay still on the court, such as a bottle by the baseline. The holder is the player whose hands are nearest the ball ([ball_possession.md](docs/ball_possession.md)).
 6. **Events.** Passes and turnovers come from the order of ball holders. Shots, makes and rebounds come from the ball near the hoop, and makes are confirmed against the broadcast's score graphic when there is one ([events.md](docs/events.md), [score_graphic.md](docs/score_graphic.md)).
 7. **Speed, distance and team metrics.** These come from smoothed court positions ([speed_and_distance.md](docs/speed_and_distance.md), [team_metrics.md](docs/team_metrics.md)).
@@ -74,7 +74,7 @@ The training notebooks in `training/` run on GPUs through [Modal](https://modal.
 This was developed and checked on four short clips: three NBA possessions of 4–8 s, and a 77 s edited college broadcast. Results were checked frame by frame against the video. The details are in `docs/`, along with what still goes wrong:
 
 - **Only what the camera sees.** Players out of view aren't tracked, so team spacing and pressure are "among the players in view", and distances undercount.
-- **Identity needs a readable number.** Players whose number is never read stay as separate pieces (`P7`) and can't be matched across scene cuts.
+- **Identity needs a readable number.** Pieces without a number are joined only across short gaps (up to 1.5 s, close by on the court). A player whose number is never read and who leaves the view for longer stays as separate pieces (`P7`), and can't be matched across scene cuts.
 - **Scrambles under the basket.** In a crowd, the ball can sit in a defender's box, and the tracker can lose the shooter among defenders. The score graphic fixes makes and the scoring team, and the shot is placed where the ball was, but the shooter may be unknown (`?`) or a guess.
 - **Ball height is unknown.** With one camera, a lob and a bounce pass look alike, and out-of-bounds passes aren't detected.
 

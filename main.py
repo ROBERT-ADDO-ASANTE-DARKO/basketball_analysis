@@ -96,7 +96,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # reader trained on Roboflow crops; its readings count from confidence 0.9 (docs/player_identity.md)
     readings = read_jersey_numbers(video_frames, player_tracks, number_boxes, ParseqNumberReader(),
                                    read_from_stub=True, stub_path=os.path.join(stub_dir, "number_readings_parseq.pkl"))
-    player_tracks, players, player_assignment, _ = PlayerIdentifier(fps, min_conf=0.9).identify(video_frames, player_tracks, readings, team_assigner)
+    player_tracks, players, player_assignment, _ = PlayerIdentifier(fps, min_conf=0.9).identify(
+        video_frames, player_tracks, readings, team_assigner, court_homographies)
     labels = player_labels(players)
     # Saved for scoring against ground truth (training/eval_sportsmot.py); not read back by the pipeline
     save_stub(os.path.join(stub_dir, "player_tracks_identified.pkl"), {"tracks": player_tracks, "players": players})

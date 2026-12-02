@@ -83,7 +83,7 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 
 | Issue | Where | Idea |
 |---|---|---|
-| Unnumbered players stay split | "P" pieces aren't joined across tracks, so one person can appear as several players. Over a 48.6 s SportsMOT clip the tracker gave 10 players 29 IDs, and jersey numbers only brought IDF1 from 0.47 to 0.66; most of the rest is unnumbered pieces (section 8) | Join pieces by position and time, as for referee tracks, where no other player could be the same person |
+| Unnumbered players stay split | **Partly done** ([player_identity.md](player_identity.md), step 5): pieces continuing each other within 1.5 s, close by on the court and in the team's jersey are joined. SportsMOT IDF1 0.658 → 0.681, IDs 33 → 26 for 10 players. Still open: players away for longer | Appearance features (re-identification) to join pieces many seconds apart |
 | Faint numbers lose a digit | video_2's white #11 is labelled "#1" | Prefer a two-digit reading seen even once when the one-digit reading is one of its digits and the piece is short of readings |
 | Team from torso colour without a readable number | video_1 track 5: a blurred dark-jersey player against the light floor reads as the light team | Mask out floor-coloured pixels before taking the jersey colour |
 | False makes and wrong-team shots in scrambles | **Done** where the broadcast has a score graphic ([score_graphic.md](score_graphic.md)): makes, points and the scoring team come from the score's rises, and video_4's totals now match it | Without a graphic: the ball's size and motion near the rim to tell in front of the rim from behind it |
@@ -124,7 +124,7 @@ The items below are kept for reference.
 | Area | Result |
 |---|---|
 | Player detection | Recall 91%, precision 98.7%, MOTA 0.89. |
-| Identity | The raw tracker uses 29 IDs for the 10 players (IDF1 0.47, HOTA 0.47). After the identity step: IDF1 **0.66**, HOTA 0.59. 9 players numbered. |
+| Identity | The raw tracker uses 29 IDs for the 10 players (IDF1 0.47, HOTA 0.47). After the identity step: IDF1 0.66, HOTA 0.59, 33 IDs. With pieces joined by position and time: IDF1 **0.68**, HOTA 0.61, 26 IDs. 9 players numbered. |
 | Ball | Confidently detected (≥ 0.3) in only 26% of frames, against 59–95% in the other test clips. The FIBA ball, two-tone and about 10 px across in this wide view, is often missed even when clearly visible. |
 | Possession and events | Unreliable because of the ball: holders in only about 10 of 48 s. |
 | Speed | 44 min for 1,215 frames (about 2.2 s per frame). |
@@ -135,7 +135,7 @@ The items below are kept for reference.
 |---|---|
 | Run one clip from each of the other three games | `v_00HRwkvvjtQ_c001` (46.5 s), `v_BgwzTUxJaeU_c014` (40 s), `v_4r8QL_wglzQ_c001` (35.4 s); about 2–2.5 h on CPU. Shows whether the ball problem is FIBA-specific and gives tracking scores across games. |
 | Ball detector for other balls | If the ball problem is FIBA-specific (or general on wide views), fine-tune the detector's Ball class on more varied footage: FIBA and college balls, smaller balls in wide views. SportsMOT has no ball boxes, so the labels would come from elsewhere (Roboflow ball datasets) or from hand-labelling SportsMOT frames. |
-| Join unnumbered pieces | The biggest identity gain left on long clips (section 6). |
+| Join unnumbered pieces across long gaps | Short gaps are done (section 6). Longer gaps need appearance features. |
 | The remaining 11 clips | Only if the scores above are worth it; about 7 h on CPU. |
 
 ## Order
@@ -143,6 +143,6 @@ The items below are kept for reference.
 **Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Accuracy issues (section 6), starting with joining unnumbered pieces and makes not seen going in.
+1. Accuracy issues (section 6), starting with makes not seen going in.
 2. Speed (section 5), when clips get longer.
 3. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

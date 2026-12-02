@@ -66,9 +66,26 @@ A piece is a stretch of one track showing one person. Its team is the team of it
 
 Pieces with the same team and number become one player, as long as they overlap by no more than 2 frames: two people on one team can't wear the same number at the same time. When pieces conflict, the piece with more readings keeps the number and the other becomes an unnumbered player.
 
-Pieces without a number each stay a player of their own. They aren't stitched by position, because swaps between nearby players would make wrong joins likely (as for [speed_and_distance.md](speed_and_distance.md)).
+Pieces without a number each stay a player of their own here; step 5 joins those that continue another piece.
 
-### 5. Re-key
+### 5. Join pieces that continue each other
+
+A player lost for a moment, in a crowd or at the frame edge, comes back under a new track ID, usually without a readable number. `PlayerIdentifier.join` joins player B to player A when:
+
+| Check | Rule |
+|---|---|
+| Team and number | Same team; not two different numbers |
+| Time | They overlap by at most 2 frames, and B starts at most 1.5 s after A's last frame before it |
+| Position | A's last court position and B's first are at most 1.0 m + 2.5 m/s × the gap apart, each taken at its frame with a court position nearest the join (within 5 frames). If A comes back within 1.5 s after B ends (B filled a gap in A), B's end and A's return must pass too |
+| Jersey | In the 0.5 s at each end of the join, most frames show that team's jersey |
+
+The pair with the smallest distance (as a share of the distance allowed) is joined first, then the candidates are recomputed. So a chain of pieces can join one by one, and a numbered player can absorb several unnumbered pieces filling its gaps. A numbered player keeps its ID; otherwise the longer piece does.
+
+**Why the jersey check.** A piece's team is a vote over all its frames, but at a join the box may have just moved onto an opponent. Only the last few frames weren't enough: a track often breaks because an opponent passes in front, and those frames show the opponent's jersey. On SportsMOT that refused a correct join, so the check votes over 0.5 s.
+
+**Why 1.0 m + 2.5 m/s.** On SportsMOT, looser limits (1.5 m + 3 m/s) gave slightly more joins (IDF1 0.684 against 0.681). Checked by eye on video_1–4, the extra joins were mostly wrong: a white piece joined to a navy one in video_1, and a white ball handler joined to #35's box sitting on a red defender in video_4. A wrong join hands one player's running and events to another, which is worse than leaving two pieces.
+
+### 6. Re-key
 
 - `player_tracks` is keyed by player ID.
 - `player_assignment` gives each player its piece's team. This replaces the rolling 15-vote team assignment, which lagged up to 1.5 s after a swap.
@@ -101,9 +118,19 @@ Checked by eye on contact sheets of each track's crops. With PARSeq as the reade
 
 See [player_stats.md](player_stats.md).
 
+**Joining pieces (step 5):**
+
+| Clip | Result |
+|---|---|
+| SportsMOT `v_5ekaksddqrc_c003` (ground truth) | IDF1 0.658 → **0.681**, HOTA 0.586 → 0.605; IDs for the 10 players 33 → 26. 7 joins; one wrong, a 51-frame piece that already had the wrong team |
+| video_4 (6 live shots) | Unnumbered players across the shots 84 → 66. Numbered players gain the pieces filling their gaps: Ohio State #22 35.5 → 40.6 s on screen, Texas #1 30.0 → 32.5 s. Events unchanged. Joins checked on contact sheets; two borderline joins were refused by the jersey check |
+| video_1–3 | 1–2 joins each, or none: a 1-frame piece joins #8 (video_1); #20 takes two short pieces of one track on either side of it (video_2) |
+
+What's left on SportsMOT is mostly long pieces many seconds apart (players leaving the view and coming back), which position and time can't bridge, and numbered tracks that spent part of their time on another player.
+
 ## Limitations
 
-- **Many players stay unnumbered.** A number is readable only when the player faces the camera and isn't blurred. Unnumbered pieces aren't joined, so a player who leaves and comes back without a readable number is still two players.
+- **Many players stay unnumbered.** A number is readable only when the player faces the camera and isn't blurred. Unnumbered pieces are joined only across short gaps (step 5), so a player who leaves the view for more than 1.5 s and comes back without a readable number is still two players. Bridging that would need appearance features (re-identification).
 - **Faint numbers can lose a digit.** Video_2's white #11 has a faint front number. PARSeq reads it confidently as "1" five times, and only once as "11", so the player is labelled #1. A consistent misreading still merges pieces correctly but shows the wrong number.
 - **Torso color still fails with no number visible.** A thin, blurred dark-jersey player against the light floor reads as the light team: video_1 track 5 is split at 2.6 s into a team 1 and a team 2 piece, although it's one dark-jersey player. The old team vote had the same error.
 - **Same-team swaps are split only with strong number evidence:** about 10 more agreeing readings than mismatches. A quick swap between teammates without readable numbers is missed, as before.

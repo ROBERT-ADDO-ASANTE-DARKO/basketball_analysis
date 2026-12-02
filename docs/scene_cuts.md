@@ -81,5 +81,5 @@ The neighbour check in `get_court_homographies` compares each frame with ±7 fra
 
 - **A play split by a cut loses what spans it:** a pass thrown before a cut and caught after it isn't counted, and neither is a possession change. Transition timing restarts too.
 - **Same play twice:** a replay from the main camera angle (rare; replays usually come from another angle or zoom) would pass the live checks and be counted again.
-- **Unnumbered players** only count towards team totals (see section 6 of the roadmap: joining unnumbered pieces).
+- **Unnumbered players** only count towards team totals across shots: within a shot, pieces are joined across short gaps ([player_identity.md](player_identity.md)), but nothing links them across a cut.
 - **Speed:** each shot is processed in full, about 2.7 s per frame on CPU. All of video_4's live shots take about 1.5 h uncached.
