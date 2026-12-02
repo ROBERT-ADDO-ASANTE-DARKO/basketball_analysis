@@ -42,12 +42,13 @@ def is_three(xy, league="nba"):
 
 class ShotDetector:
     def __init__(self, fps, league="nba", join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0, max_flight_s=0.5,
-                 release_s=1.0, min_release_frames=3, drop_s=0.5, min_drop_frames=2):
+                 release_s=1.0, min_release_frames=3, max_holder_gap_s=3.0, drop_s=0.5, min_drop_frames=2):
         self.fps = fps
         self.drop = int(round(drop_s * fps))             # the drop out of the net is seen within this
         self.min_drop_frames = min_drop_frames            # detections after the first, each lower
         self.release = int(round(release_s * fps))       # how long before the attempt the shooter must be at the ball
         self.min_release_frames = min_release_frames      # frames in a row at the ball, so a fly-by doesn't count
+        self.max_holder_gap = int(round(max_holder_gap_s * fps))   # how long before the attempt a reassigned shooter held the ball
         self.reach = BallPossessionDetector()
         self.league = league
         self.max_flight = int(round(max_flight_s * fps))
@@ -218,11 +219,13 @@ class ShotDetector:
             # After a made basket the other team inbounds. If the shooter's own team has the ball
             # next, the shooter is wrong: in a crowded drive the ball sat in a defender's box
             # (video_4: red defenders "held" white #21's layup). The make goes to the last holder
-            # of the other team, and the defenders' touches since then aren't possessions.
+            # of the other team in the last max_holder_gap_s, and the defenders' touches since then
+            # aren't possessions. With no such holder the shooter stands.
             if made and shooter["team"] is not None:
                 nxt = [s for s in stretches if s["start"] > a["end"] and s["start"] - a["end"] <= self.inbound]
                 if nxt and nxt[0]["team"] == shooter["team"]:
-                    others = [k for k, s in enumerate(before) if s["team"] not in (None, shooter["team"])]
+                    others = [k for k, s in enumerate(before) if s["team"] not in (None, shooter["team"])
+                              and a["start"] - s["end"] <= self.max_holder_gap and (s["holder"], s["start"]) != flyby]
                     if others:
                         k = others[-1]
                         ignore += [(s["holder"], s["start"]) for s in before[k + 1:] if s["team"] == shooter["team"]]

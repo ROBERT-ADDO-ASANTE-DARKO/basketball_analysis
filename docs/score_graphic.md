@@ -31,7 +31,7 @@ The console lists every correction, and the events list marks shots "(score grap
 | Shot | Before | After |
 |---|---|---|
 | 1.0 s, Texas #21 | made | made, confirmed |
-| 14.3 s, Texas #1 | made, with an assist | missed (the ball fell behind the rim) |
+| 14.3 s, Ohio State #22 (first credited to Texas #1, see [ball_possession.md](ball_possession.md#a-ball-handler-hidden-behind-an-opponent)) | made | missed (the ball fell behind the rim) |
 | 16.3 s | made by Texas | made by Ohio State (shooter reassigned) |
 | 28.2 s, Texas #21 | missed, plus a defensive rebound | made. Now seen as a make by the ball alone (the ball drops out of the net), and confirmed ([events.md](events.md#makes-not-seen-going-in)) |
 | 33.8 s, Texas | made | made, confirmed. My earlier check called this false, reading the graphic too early: it shows 4→6 only at 38.2 s, 4.4 s later. A putback in a crowd; the shooter is now unknown, not P7 ([events.md](events.md)) |

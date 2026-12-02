@@ -65,3 +65,22 @@ The ball itself comes from the new candidate-based tracker (several candidates p
 The holder rule has also changed (see [events.md](events.md)):
 - **Reach line:** distance is measured to a vertical reach line, from just above the head to the hips, instead of a single hands point at 45% of the box height.
 - **Team continuity:** when two players are equally close to the ball, it stays with the team that last had it.
+
+## A ball handler hidden behind an opponent
+
+When a defender crosses in front of the ball handler, the handler's box is lost, and the only boxes left at the ball are the defenders'. The ball then seems stolen. In video_4 at 13.1–14.2 s, Ohio State's #22 drives past Texas #21 and goes up for a shot. That came out as a steal by #21, a pass to #1 and a shot by #1. #22 came out from behind them 0.7 s later, still with the ball, but as a new, unnumbered player.
+
+`ball_possession/hidden_carry.py` ties the two ends together through the ball. Player A was hidden, and is player B, if:
+
+| Check | Rule |
+|---|---|
+| A was hidden with the ball | A held it at most 0.33 s before their box is lost, and an opponent's box covered at least 30% of it |
+| B takes over | B first appears at most 1.5 s later, on the same team, not with a different number, and not on screen together with A |
+| B has the ball | It's in B's box, or within 0.2 box heights of it, in at least 3 of B's first 10 frames |
+| Nobody else on the team had it | No other teammate held the ball in between |
+
+A and B become one player, who holds the ball from before the occlusion until it leaves B's reach. It doesn't use court positions, unlike step 5 of [player_identity.md](player_identity.md): the mapping was missing for 1 s around this drive.
+
+**Results:** it applies once in the ten test stretches, to this drive. The steal, the pass and #1's shot are gone, and the 14.3 s shot is #22's. Nothing else changes, and the SportsMOT scores are the same.
+
+**Limitations:** if the handler isn't tracked again, or comes out without the ball, the touches still go to the defenders. A real steal followed by the ball going straight back to a teammate who has just come into view, all within 1.5 s, would be missed.

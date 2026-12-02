@@ -9,7 +9,7 @@ from tracking import HoopDetector, PlayerTracker, BallTracker, RefereeDetector, 
 from drawers import EventsDrawer, PlayerTracksDrawer, BallTracksDrawer, RefereeTracksDrawer, SpeedAndDistanceDrawer, MinimapDrawer, positions_by_frame, PossessionDrawer
 from team_assigner import TeamAssigner
 from speed_and_distance import SpeedAndDistanceEstimator
-from ball_possession import BallPossessionDetector
+from ball_possession import BallPossessionDetector, find_hidden_carries, join_hidden_carries
 from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, print_stats, write_stats_csv
 from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame, spacing_by_frame
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
@@ -98,16 +98,23 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
                                    read_from_stub=True, stub_path=os.path.join(stub_dir, "number_readings_parseq.pkl"))
     player_tracks, players, player_assignment, _ = PlayerIdentifier(fps, min_conf=0.9).identify(
         video_frames, player_tracks, readings, team_assigner, court_homographies)
+
+    # Ball possession, first pass: the player nearest the ball in each frame (cleaned up below,
+    # once court positions are known). A ball handler hidden behind an opponent who comes out again
+    # with the ball under a new ID is the same player, and kept the ball (ball_possession/hidden_carry.py)
+    possession_detector = BallPossessionDetector()
+    player_teams = {pid: info["team"] for pid, info in players.items()}
+    holders = possession_detector.detect(player_tracks, ball_tracks, ball_detected, player_teams)
+    carries = find_hidden_carries(holders, player_tracks, players, ball_tracks, ball_detected, fps)
+    if carries:
+        before = player_labels(players)
+        print("Hidden ball handlers:", ", ".join(f"{before[c['player']]} is also {before[c['as']]} ({c['start'] / fps:.1f}-{c['end'] / fps:.1f} s)" for c in carries))
+        holders, player_tracks, players, player_assignment = join_hidden_carries(carries, holders, player_tracks, players, player_assignment)
+        player_teams = {pid: info["team"] for pid, info in players.items()}
     labels = player_labels(players)
     # Saved for scoring against ground truth (training/eval_sportsmot.py); not read back by the pipeline
     save_stub(os.path.join(stub_dir, "player_tracks_identified.pkl"), {"tracks": player_tracks, "players": players})
     print_identities(players, labels, player_tracks, fps)
-
-    # Ball possession, first pass: the player nearest the ball in each frame (cleaned up below,
-    # once court positions are known)
-    possession_detector = BallPossessionDetector()
-    player_teams = {pid: info["team"] for pid, info in players.items()}
-    holders = possession_detector.detect(player_tracks, ball_tracks, ball_detected, player_teams)
 
     # Speed and distance covered per player, from foot positions on the court. Only frames with
     # their own homography fit are used (max_hold=0): a held one drifts during camera pans.
