@@ -102,7 +102,7 @@ Checked by eye, frame by frame, around every event and every change of holder:
 | video_2 | Passes #2 → #1 (6.7 m), #1 → #23 (4.3 m), #23 → #12 (7.8 m), #12 → #23 (7.6 m), then #23's shot at 5.2 s | White moves the ball around the perimeter: a kick-out from #2's drive, #1 to #23 over #12's head, then #23 to #12, who catches it overhead and passes straight back within 0.1 s. "#1" is white #11, whose number reads as "1" ([player_identity.md](player_identity.md)). |
 | video_3 | Pass P6 → #12 (8.4 m), turnover by red #12 stolen by white P8 (2.0 s), pass P8 → #8, then #8 → #18 and #18 → P8 | Harden (P6) drives and passes to #12 at the top of the lane. White P8 strips #12, the ball comes loose in a scramble, and white #8 collects it at 3.7 s; the shot clock resets. Sacramento then moves the ball: #8 → #18 → P8. "P8 → #8" is really P8 knocking the ball loose and #8 collecting it. |
 | video_4 (0–10 s) | #21's 2-point shot, made; pass #3 → #22 | The scoreboard goes to 0–2. |
-| video_4 (10–20.3 s) | #22's 2-point shot at 14.3 s, missed; Ohio State's 2-point shot at 16.3 s, made; pass #35 → P12 | Ohio State's #22 brings the ball up, drives past #21 and shoots. The ball falls behind the rim, and Ohio State rebounds and scores. Texas #35 inbounds. The drive first came out as a steal by #21 and a pass to #1 ([ball_possession.md](ball_possession.md#a-ball-handler-hidden-behind-an-opponent)). |
+| video_4 (10–20.3 s) | #22's 2-point shot at 14.3 s, missed; Ohio State's 2-point shot at 16.3 s, made (shooter unknown); pass #35 → P12 | Ohio State's #22 brings the ball up, drives past #21 and shoots. The ball falls behind the rim, and Ohio State rebounds and scores. Texas #35 inbounds. The drive first came out as a steal by #21 and a pass to #1 ([ball_possession.md](ball_possession.md#a-ball-handler-hidden-behind-an-opponent)). |
 | video_4 (20.3–30.3 s) | Passes #1 → #35 (4.1 m) and #35 → #21 (1.2 m), #21's 2-point shot, made | Texas #1 passes past a defender to #35, who dribbles to the elbow and hands off to #21. She dribbles and hits the jumper. Ohio State's #1 then hands the ball to #3 to inbound, which isn't a pass. |
 | video_4 (51.2–61.1 s) | #21's 2-point shot, made | Texas: #21 brings the ball up, drives into a crowd and scores (7 → 9). Red #12 grabs the ball under the net and P1 inbounds. |
 
@@ -118,7 +118,6 @@ Checked by eye, frame by frame, around every event and every change of holder:
 
 ## Limitations
 
-- **The court mapping is mirrored in video_4 at 13–15 s:** players at the left basket get positions near the right one, so the 14.3 s shot's position is wrong, and Texas's next possession reads "started in the front court".
 - **Short clips:** 34 s in all, so few events: 1 make, 3 attempts, 10 passes, 1 turnover.
 - **Loose balls:** a ball knocked loose and collected by a teammate of the player who knocked it counts as a pass between them (video_3: P8 to #8).
 - **The end of video_3 is unresolved:** the shot clock resets at about 7.9 s, so Houston probably got the ball, but it isn't detected clearly enough to count.
@@ -164,6 +163,7 @@ The shooter is the last holder before the attempt. In a crowded drive that can b
 
 **The check** (`ShotDetector._release_holder`):
 1. The shooter's box should be within reach of the ball, by the same test as possession, in at least one real ball detection during the 1 s before the attempt.
+   - If a defender's touches since the shooter's hold were set aside, only the time after that hold counts. At 33.8 s Texas #21 threw the ball to #25, whose box is labelled red, and the last second still included #21 letting go.
 2. If it isn't, the shot goes to the latest box at the ball for at least 3 detections in a row. Its court position at that moment becomes the shot position.
 3. The shooter becomes that box's player if they're on the shooting team. Otherwise the shooter is unknown, and the shot still counts for the team. A defender's box at the ball is in the right place, usually because the shooter is inside it, but it isn't the shooter.
 4. Only real detections count. Across a long gap the interpolated ball sweeps across the frame: at 28.2 s it passed white #9's box near the basket, and the check first gave #21's jumper to #9.

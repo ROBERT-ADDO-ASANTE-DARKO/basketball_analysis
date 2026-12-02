@@ -186,13 +186,15 @@ class PlayerIdentifier:
            - runs shorter than min_team_run
            - runs shorter than max_occlusion between two runs of the same team: another player
              passing in front, not a swap
+           - runs that read the same number as their neighbor: the same player, tinted by an opponent in
+             front (video_4: white #9 as a red #9 for 0.5 s)
            - runs whose weighted votes agree with their team less than min_team_purity of the
              time: an opponent overlapping the torso patch for a while, without a single number
              crop to back the change (a real swap is usually 85-100% one color). A run of at least
              max_occlusion with min_swap_crops confidently read crops in its color is kept: in video_4
              a box went from white #1 to red #22 to white #35, and four blurred crops (read at 0.7)
              of the wrong color made the 2.4 s on red #22 look doubtful
-           Neither of the last two applies to a run whose confident readings show a different
+           Neither the occlusion nor the last rule applies to a run whose confident readings show a different
            number from the runs on both sides (at least min_swap_crops of them): then the box
            really was on another player. In video_4 a red #5's track sat on white #9 for 0.8 s,
            and absorbing that stretch made a "red #9". Number-crop colors alone aren't enough:
@@ -249,6 +251,20 @@ class PlayerIdentifier:
                 neighbors.append(main_number([x for x in numbers[runs[k + 1][1]:runs[k + 1][2]] if x is not None][:near])[0])
             return bool(neighbors) and all(m is not None and m != number for m in neighbors)
 
+        def same_number(runs, k):
+            """
+            Does run k read the number its neighbor reads next to it (min_swap_crops times each)? Then
+            it's still that player, tinted by an opponent in front: two opponents with one number
+            swapping boxes is far less likely.
+            """
+            number, n = main_number(numbers[runs[k][1]:runs[k][2]])
+            if n < self.min_swap_crops:
+                return False
+            near = 2 * self.min_swap_crops
+            before = [x for x in numbers[runs[k - 1][1]:runs[k - 1][2]] if x is not None][-near:] if k > 0 else []
+            after = [x for x in numbers[runs[k + 1][1]:runs[k + 1][2]] if x is not None][:near] if k + 1 < len(runs) else []
+            return any(main_number(side)[0] == number and main_number(side)[1] >= self.min_swap_crops for side in (before, after))
+
         def purity(run):
             counts = votes(run)
             return counts[run[0]] / sum(counts.values()) if counts else 1.0
@@ -268,7 +284,8 @@ class PlayerIdentifier:
             impure = [k for k in range(len(runs))
                       if purity(runs[k]) < self.min_team_purity and not other_player(runs, k)
                       and not (length(runs[k]) >= self.max_occlusion and backed(runs[k]))]
-            candidates = short or occluded or impure
+            same = [k for k in range(len(runs)) if same_number(runs, k)]
+            candidates = short or same or occluded or impure
             if not candidates:
                 break
             k = min(candidates, key=lambda r: length(runs[r]))

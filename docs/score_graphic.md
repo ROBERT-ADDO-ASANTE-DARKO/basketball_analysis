@@ -47,7 +47,7 @@ The console lists every correction, and the events list marks shots "(score grap
 ## Limitations
 
 - **Needs a score graphic** and a config entry per broadcast layout. Without one, makes come from the ball alone, as before.
-- **Reassigned shooters are a guess:** the scoring team's last ball holder. At 16.3 s it gives Ohio State "#9", a number read only once in the video, so it may be a misread.
+- **Reassigned shooters are a guess:** the scoring team's last ball holder, or unknown if nobody on that team held it in the last 3 s (video_4 at 16.3 s).
 - **Baskets the tracking missed have no shooter or position,** so they count for the team only and don't appear on the shot chart.
 - **A make turned into a miss gets no rebound,** because rebounds are only looked for after misses during shot detection.
 - **2 vs 3 points come from the graphic** for confirmed makes. A rise of 3 could also be a two plus a free throw read together. Misses still use the court position.

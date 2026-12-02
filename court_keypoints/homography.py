@@ -5,9 +5,11 @@ A single frame's fit can go wrong in a few ways, all seen on the test videos:
 - the model gives keypoints outside the frame confident (wrong) positions;
 - the confident keypoints are nearly collinear (e.g. only the three free-throw-line points
   plus one more), which leaves the homography undetermined and sends players tens of metres off;
-- left/right mirror keypoints get mixed up.
+- left/right mirror keypoints get mixed up;
+- a whole end of the court is found where there is none, for seconds at a time.
 fit_homography() guards against the first two, and get_court_homographies() drops frames
-whose homography disagrees with the frames around it, which catches the rest.
+whose homography disagrees with the frames around it, which catches the third. For the last,
+choose_keypoints() picks between the keypoints of the frame and of the flipped frame.
 """
 import itertools
 
@@ -61,6 +63,65 @@ def fit_homography(keypoints, frame_shape=None, conf=0.5, min_points=4, ransac_p
         return None
 
 
+def choose_keypoints(keypoints, flipped, frame_shape, jump_cost=10.0, max_jump=1.5, jump_per_frame=0.15, max_gap=15, conf=0.5,
+                     min_agree=5):
+    """
+    One set of keypoints per frame, from the frame's own and the ones found in the flipped frame
+    (CourtKeypointDetector.get_flipped_keypoints; None where it wasn't needed).
+
+    The more confident set isn't always right, so the choice is the best path through the clip. Each
+    chosen set scores the summed confidence of the keypoints that agree with its homography. Going to
+    a mapping that moves the court by more than max_jump metres (plus jump_per_frame per frame in
+    between) costs jump_cost, unless nothing was chosen for max_gap frames. Frames may be skipped.
+
+    A flipped set needs min_agree agreeing keypoints. Four always fit exactly, right or wrong: in video_4
+    at 11.0 s, four near half court moved one player 2.6 m in a frame, and speeds reached 52 km/h.
+    """
+    if not any(k is not None for k in flipped):
+        return list(keypoints)
+    h, w = frame_shape[:2]
+    probes = _probe_points(frame_shape)
+    nodes = []                               # (frame, is flipped, score, mapped probes)
+    for f, pair in enumerate(zip(keypoints, flipped)):
+        for is_flipped, k in enumerate(pair):
+            H = fit_homography(k, frame_shape, conf=conf) if k is not None else None
+            if H is None:
+                continue
+            ids = [i for i in HOMOGRAPHY_KEYPOINTS if k[i, 2] >= conf and 0 <= k[i, 0] < w and 0 <= k[i, 1] < h]
+            image = cv2.perspectiveTransform(KEYPOINTS[ids].reshape(-1, 1, 2), np.linalg.inv(H)).reshape(-1, 2)
+            agree = np.linalg.norm(image - k[ids, :2], axis=1) <= 10.0
+            if is_flipped and agree.sum() < min_agree:
+                continue
+            nodes.append((f, bool(is_flipped), float(k[ids, 2][agree].sum()), image_to_court(H, probes)))
+
+    best, back, top = [], [], []             # top[i]: the best path ending at any node up to i
+    for i, (f, _, score, mapped) in enumerate(nodes):
+        total, prev = score, None
+        for j in range(i - 1, -1, -1):
+            gap = f - nodes[j][0]
+            if gap == 0:
+                continue
+            if gap > max_gap:
+                if best[top[j]] + score > total:          # too long ago to compare
+                    total, prev = best[top[j]] + score, top[j]
+                break
+            shift = np.median(np.linalg.norm(mapped - nodes[j][3], axis=1))
+            value = best[j] + score - (jump_cost if shift > max_jump + jump_per_frame * (gap - 1) else 0.0)
+            if value > total:
+                total, prev = value, j
+        best.append(total)
+        back.append(prev)
+        top.append(i if not top or total > best[top[-1]] else top[-1])
+    chosen = {}
+    i = int(np.argmax(best)) if best else None
+    while i is not None:
+        chosen[nodes[i][0]] = nodes[i][1]
+        i = back[i]
+
+    # Where neither was chosen, the frame's own keypoints go on to get_court_homographies()'s checks
+    return [other if chosen.get(f) else own for f, (own, other) in enumerate(zip(keypoints, flipped))]
+
+
 def _probe_points(frame_shape):
     """Image points over the part of a broadcast frame that is usually court."""
     h, w = frame_shape[:2]
@@ -69,14 +130,15 @@ def _probe_points(frame_shape):
 
 
 def get_court_homographies(court_keypoints, frame_shape, max_hold=15, window=7, max_jump=1.5, player_tracks=None,
-                           max_shift=1.5, shift_per_frame=0.15, max_compare_gap=15, min_run=30, **fit_kwargs):
+                           max_shift=1.5, shift_per_frame=0.15, max_compare_gap=15, min_run=30, min_agreeing=2, **fit_kwargs):
     """
     One image -> court homography per frame (or None).
 
     1. Fit each frame on its own (fit_homography).
     2. Drop a frame's fit if it maps a set of probe points more than `max_jump` metres (median)
        away from the median mapping over the frames within `window` of it. Smooth camera motion
-       passes; an isolated bad fit doesn't.
+       passes; an isolated bad fit doesn't. Nor does a fit that fewer than min_agreeing others in
+       the window agree with, to the same distance, so that nothing confirms it (video_4 at 11.7 s: two frames near half court, 2 m off).
     3. With player_tracks: drop short stretches mapped differently from the rest (_drop_court_jumps).
     4. Frames without a fit reuse the last good homography for up to `max_hold` frames (the
        camera moves little in half a second); after that they get None.
@@ -90,7 +152,9 @@ def get_court_homographies(court_keypoints, frame_shape, max_hold=15, window=7, 
         if H is not None:
             neighbours = [m for m in mapped[max(0, f - window):f + window + 1] if m is not None]
             reference = np.median(np.stack(neighbours), axis=0)
-            if np.median(np.linalg.norm(mapped[f] - reference, axis=1)) > max_jump:
+            off = lambda m: np.median(np.linalg.norm(mapped[f] - m, axis=1))
+            # neighbours include the frame itself
+            if off(reference) > max_jump or sum(off(m) <= max_jump for m in neighbours) <= min_agreeing:
                 H = None
         checked.append(H)
 

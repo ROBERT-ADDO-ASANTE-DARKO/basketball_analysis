@@ -90,7 +90,7 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 | Wrong shooter after a crowded drive | **Partly done** ([events.md](events.md)): if the shooter's box isn't at the ball in the 1 s before the attempt, the shot goes to the box that was: placed there, with that player as shooter if on the shooting team, otherwise unknown. Fixes video_4 at 33.8 and 56.5 s. Still open: naming the real shooter when her track was lost in the crowd | Join her track across the gap (as for unnumbered pieces) |
 | Makes not seen going in | **Done** ([events.md](events.md#makes-not-seen-going-in)): a make also counts when the ball drops out of the bottom of the net (seen below the rim, then falling straight down). Fixes video_4 at 28.2 s without the score graphic. The inbound rule didn't help: the camera cuts away after most makes, and the teams are often wrong in a scramble. Checked on few misses | More clips with misses under the basket |
 | Team possession after a make | **Done** ([events.md](events.md#from-a-basket-to-the-inbound)): it changes when the ball goes in, and nothing counts as a pass, steal or shot until the inbound. Removes 2 false steals, 3 false passes and a false shot in video_4 | Detect a stolen inbound pass (video_4 at about 71 s) |
-| Mirrored court mapping | video_4 at 13–15 s: players at the left basket are mapped near the right one | Check the mapping against the direction the camera panned, or against the last good one |
+| Mirrored court mapping | **Done** ([court_filter.md](court_filter.md#reading-doubtful-frames-flipped)): doubtful frames are also read flipped, and the version that fits the clip is kept. Fixes the left end of video_4, and improves video_3 and SportsMOT | Retrain the keypoint model on more courts, so it knows both ends |
 | Ball handler hidden on a drive | **Done** ([ball_possession.md](ball_possession.md#a-ball-handler-hidden-behind-an-opponent)): a handler lost behind an opponent who comes out again with the ball is one player who kept it. Fixes video_4 at 13–14 s | A team shoots at one basket per half: a shot at the wrong one has the wrong team |
 | Teammates swapped when one number is a digit of the other | video_4 from 13.9 s: the boxes of Texas #21 and #1 swap. 93 sure readings of "1" don't split the #21 track, because "1" counts as a partial view of "21" | Long runs of only the one digit, when a teammate wears that number, are the teammate |
 | Loose-ball recoveries count as passes | video_3: P8 knocked the ball loose and #8 collected it | Require the ball to fly (no long low bounce) between passer and receiver |
@@ -146,6 +146,6 @@ The items below are kept for reference.
 **Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Accuracy issues (section 6), starting with the mirrored court mapping.
+1. Accuracy issues (section 6), starting with teammates swapped when one number is a digit of the other.
 2. Speed (section 5), when clips get longer.
 3. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

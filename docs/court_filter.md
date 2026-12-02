@@ -4,15 +4,37 @@ The pipeline maps every frame onto a court diagram and drops tracks of people wh
 
 ## How it works
 
-1. **Court keypoints** (`court_keypoints/court_keypoint_detector.py`): a YOLO pose model (`models/court_keypoints.pt`) finds 33 court landmarks per frame, such as the baseline corners, lane corners, free-throw line, top of the arc and centre line. Results are cached in `stubs/<video>/court_keypoints.pkl`.
+1. **Court keypoints** (`court_keypoints/court_keypoint_detector.py`): a YOLO pose model (`models/court_keypoints.pt`) finds 33 court landmarks per frame, such as the baseline corners, lane corners, free-throw line, top of the arc and centre line. Results are cached in `stubs/<video>/court_keypoints.pkl`. Doubtful frames are also read flipped ([below](#reading-doubtful-frames-flipped)).
 2. **Court template** (`court_keypoints/court_template.py`): the same 33 points on a 28.65 × 15.24 m NBA court. The positions were checked against the training labels: fitting a homography per labeled image, every keypoint except the rims lands within about 0.1 m (median) of the template. The rims aren't floor markings, so they're left out of the fit.
 3. **Homography per frame** (`court_keypoints/homography.py`):
    - Uses keypoints with confidence ≥ 0.5 that lie inside the frame. The model gives off-screen keypoints confident but wrong positions.
    - Fits court → image with RANSAC (10 px threshold), then inverts it. A threshold in pixels means the same everywhere in the frame; one in metres would be too strict on the far side.
    - Rejects the fit unless at least 2 inliers lie off their dominant line. With only the three free-throw-line points plus one more, the homography is undetermined, and players were mapped tens of metres off the court.
-   - Rejects a frame whose mapping disagrees, by more than 1.5 m (median over probe points), with the median of the frames within 7 of it. This catches left/right mirror mix-ups.
+   - Rejects a frame whose mapping disagrees, by more than 1.5 m (median over probe points), with the median of the frames within 7 of it. This catches left/right mirror mix-ups. At least 2 of those frames must agree with it, too: a lone fit that nothing confirms is dropped.
    - A frame without a usable fit reuses the last good homography for up to 15 frames.
 4. **Filter** (`court_keypoints/court_filter.py`): a person's position is the bottom-centre of their box (the feet), mapped to court metres. A track is kept if it is inside the court plus 1 m in at least half of its frames. Deciding per track keeps a player who steps out of bounds for a moment.
+
+## Reading doubtful frames flipped
+
+On some courts the model only recognises an end when it's on one side of the picture. On video_4's court it knows the right-hand end (confidence 0.8–0.99). On the left-hand end it draws a whole right-hand end where there is none, at 0.4–0.7, for seconds at a time. Players at the left basket were mapped near the right one, or not mapped at all. The neighbour check can't catch that, because the frames agree with each other.
+
+Flipped horizontally, the same frames fit, and the court lines land on the painted ones.
+
+1. **Second read** (`CourtKeypointDetector.get_flipped_keypoints`): frames with fewer than 6 keypoints at 0.7 or more are also read flipped. The keypoints are then turned back into the frame's own pixels and numbers. This takes about 0.7 s per doubtful frame on the CPU, cached in `court_keypoints_flipped.pkl`.
+2. **Choice** (`choose_keypoints`): the more confident version isn't always right (at 12.4 s the wrong one is slightly surer), so the choice is the best path through the clip. Each version scores the summed confidence of the keypoints that agree with its homography, and a jump of the court between chosen frames costs 10, about two good frames. Where neither is chosen, the frame's own keypoints go on to the checks above.
+3. **At least 5 agreeing keypoints** for a flipped fit. Four always fit exactly, right or wrong. Near half court in video_4, such fits put players 2 m off for a few frames, which counted as running at 52 km/h.
+
+| Clip | Doubtful frames | Flipped version used | Frames with player positions |
+|---|---|---|---|
+| video_4, 0–20.3 s | 290 of 608 | 197 | 428 → 589 |
+| video_4, other stretches | 133 of 1,159 | 0 | unchanged |
+| video_3 | 82 of 243 | 60 | unchanged; the three-point line now sits on the painted one (frames 195–238) |
+| SportsMOT | 102 of 1,215 | 93 | 1,132 → 1,214 |
+| video_1, video_2 | 4 of 291 | 1 | unchanged |
+
+In video_4, Ohio State #22's drive now runs from the right end to 2.3 m from the left baseline, where she shoots. Before, it jumped back to 23 m. The stretch's top speed is 28 km/h; it used to be 48 km/h, from the wrong mapping.
+
+**Still missing:** 11.1–12.2 s in video_4, where the camera pans fast over half court and neither version fits. The last good mapping is held for 0.5 s, and drifts; then there are no positions. No distance is counted across it, and a crossing of half court there is timed up to 1 s late.
 
 ## Training
 

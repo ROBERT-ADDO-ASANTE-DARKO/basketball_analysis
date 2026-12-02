@@ -125,17 +125,18 @@ class ShotDetector:
                     break
         return out
 
-    def _release_holder(self, start, holder, ball_tracks, ball_detected, player_tracks):
+    def _release_holder(self, start, holder, ball_tracks, ball_detected, player_tracks, since=0):
         """
         Check the shooter against the boxes at the ball in the release_s seconds before an attempt
         that starts at frame `start`. Returns None if `holder`'s box was at the ball (or there's
         nothing to go on), else (player ID, frame): the latest player at the ball for at least
         min_release_frames detections in a row, and the last of those frames.
+        since: ignore the frames before this one.
         Only real detections count: across a long gap the interpolated ball can sweep past anyone
         (video_4 at 28.2 s: it crossed white #9's box, and #21's jumper went to #9).
         """
         at_ball = []                               # (frame, [player IDs within reach, nearest first])
-        for f in range(max(0, start - self.release), min(start, len(ball_tracks) - 1) + 1):
+        for f in range(max(0, start - self.release, since), min(start, len(ball_tracks) - 1) + 1):
             ball = ball_tracks[f].get(1, {}).get("bbox")
             if ball is not None and ball_detected[f]:
                 at_ball.append((f, [pid for _, pid in self.reach.candidates(player_tracks[f], ball)]))
@@ -216,6 +217,7 @@ class ShotDetector:
             if made:
                 a["through"] = through
             ignore = [flyby] if flyby else []
+            reassigned = False
             # After a made basket the other team inbounds. If the shooter's own team has the ball
             # next, the shooter is wrong: in a crowded drive the ball sat in a defender's box
             # (video_4: red defenders "held" white #21's layup). The make goes to the last holder
@@ -230,12 +232,17 @@ class ShotDetector:
                         k = others[-1]
                         ignore += [(s["holder"], s["start"]) for s in before[k + 1:] if s["team"] == shooter["team"]]
                         shooter = before[k]
+                        reassigned = True
             release = min(shooter["end"] - 1, a["start"])
             # The shooter's box must be at the ball just before the attempt; if it isn't, the shot
             # goes to the box that was (see the module docstring)
             moved = None
-            if player_tracks is not None and shooter["end"] < a["start"] - self.release:
-                moved = self._release_holder(a["start"], shooter["holder"], ball_tracks, ball_detected, player_tracks)
+            if player_tracks is not None and (reassigned or shooter["end"] < a["start"] - self.release):
+                # After setting aside a defender's touches, only the time since the shooter's hold counts:
+                # if the ball was at that box and not at the shooter, they had passed it on (video_4 at
+                # 33.8 s: #21's pass to #25, whose box is labelled red)
+                moved = self._release_holder(a["start"], shooter["holder"], ball_tracks, ball_detected, player_tracks,
+                                             since=shooter["end"] if reassigned else 0)
             if moved is not None:
                 pid, release = moved
                 same_team = player_teams is not None and player_teams.get(pid) == shooter["team"]

@@ -86,6 +86,10 @@ _MIRROR = {27: 0, 28: 1, 29: 2, 30: 3, 31: 4, 32: 5, 26: 6, 24: 7, 25: 8,
            21: 9, 22: 10, 23: 11, 18: 12, 19: 13, 20: 14}
 
 NUM_KEYPOINTS = 33
+# Keypoint i of a horizontally flipped frame is keypoint FLIP_INDEX[i] of the frame itself
+FLIP_INDEX = list(range(NUM_KEYPOINTS))
+for _right, _left in _MIRROR.items():
+    FLIP_INDEX[_right], FLIP_INDEX[_left] = _left, _right
 _ALL = dict(_LEFT_HALF)
 _ALL.update({k: (COURT_LENGTH - _LEFT_HALF[v][0], _LEFT_HALF[v][1]) for k, v in _MIRROR.items()})
 KEYPOINTS = np.array([_ALL[i] for i in range(NUM_KEYPOINTS)], dtype=np.float32)

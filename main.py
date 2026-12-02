@@ -15,7 +15,7 @@ from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame,
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
 from events import PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
-from court_keypoints import LEAGUES, CourtKeypointDetector, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
+from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
 def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, league="nba"):
     # Stubs are cached per input video (and per stretch of it) so runs never share cached results
@@ -38,6 +38,9 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     court_keypoint_detector = CourtKeypointDetector("models/court_keypoints.pt")
     court_keypoints = court_keypoint_detector.get_court_keypoints(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "court_keypoints.pkl"))
     # player_tracks: a stretch where every player jumps at once is a wrong mapping, not movement
+    # Doubtful frames are read flipped too: on some courts the model only knows an end on one side
+    flipped_keypoints = court_keypoint_detector.get_flipped_keypoints(video_frames, court_keypoints, read_from_stub=True, stub_path=os.path.join(stub_dir, "court_keypoints_flipped.pkl"))
+    court_keypoints = choose_keypoints(court_keypoints, flipped_keypoints, video_frames[0].shape)
     court_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, player_tracks=player_tracks)
 
     # Ball: keep several candidates per frame, drop ones that stay still in the world (a bottle by
