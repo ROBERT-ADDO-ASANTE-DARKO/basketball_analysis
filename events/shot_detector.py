@@ -11,7 +11,12 @@ turnover). See docs/events.md.
   shooter's track is lost and a defender's track moves onto her (video_4 at 56.5 s). The shot then
   goes to the box holding the ball at the release: its player if on the shooting team, otherwise
   an unknown shooter of that team, placed at that box
-- make: within the attempt, the ball is seen above the rim and later below it, inside the rim's width
+- make, any of:
+  - within the attempt, the ball is seen above the rim and later below it, inside the rim's width
+  - the ball drops out of the bottom of the net: seen below the rim inside its width, then lower in
+    each of the next detections and still inside the width, without being seen beside the rim just
+    before. The detector often misses the ball inside the net and while it flies in (video_4 at
+    28.2 s: a jumper first seen coming out under the net)
 - 2 or 3 points: the shooter's court position just before the shot (at most 0.5 s before the ball
   reaches the hoop, and not before the last hold), against the league's three-point line
 - rebound: after a shot that isn't a make, the first player to hold the ball within rebound_s:
@@ -37,8 +42,10 @@ def is_three(xy, league="nba"):
 
 class ShotDetector:
     def __init__(self, fps, league="nba", join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0, max_flight_s=0.5,
-                 release_s=1.0, min_release_frames=3):
+                 release_s=1.0, min_release_frames=3, drop_s=0.5, min_drop_frames=2):
         self.fps = fps
+        self.drop = int(round(drop_s * fps))             # the drop out of the net is seen within this
+        self.min_drop_frames = min_drop_frames            # detections after the first, each lower
         self.release = int(round(release_s * fps))       # how long before the attempt the shooter must be at the ball
         self.min_release_frames = min_release_frames      # frames in a row at the ball, so a fly-by doesn't count
         self.reach = BallPossessionDetector()
@@ -53,6 +60,50 @@ class ShotDetector:
     def _ball_center(track):
         x1, y1, x2, y2 = track[1]["bbox"]
         return (x1 + x2) / 2, (y1 + y2) / 2
+
+    def _relative(self, f, ball_tracks, ball_detected, hoop_boxes):
+        """
+        A real detection of the ball in frame f relative to the nearest hoop box: (dx, dy) in box
+        widths from its centre and box heights below its top. None if the ball or the hoop isn't seen.
+        """
+        if not ball_detected[f] or 1 not in ball_tracks[f] or not hoop_boxes[f]:
+            return None
+        bx, by = self._ball_center(ball_tracks[f])
+        x1, y1, x2, y2, _ = min(hoop_boxes[f], key=lambda h: abs((h[0] + h[2]) / 2 - bx) + abs((h[1] + h[3]) / 2 - by))
+        return (bx - (x1 + x2) / 2) / (x2 - x1), (by - y1) / (y2 - y1)
+
+    def _drops_through(self, a, ball_tracks, ball_detected, hoop_boxes):
+        """
+        Does the ball drop out of the bottom of the net during attempt a? A detection below the rim
+        and inside its width, then at least min_drop_frames more within drop_s, each lower and still
+        inside the width (a held ball counts: a defender often catches it under the net). The last
+        detection before it, within drop_s, must not be beside the rim (up to 2 box widths out, at
+        rim height): a ball bouncing off the rim and caught by a rebounder under the basket comes
+        from the side. A ball still in the shooter's hands further out doesn't count.
+        """
+        for f in range(a["start"], a["end"] + 1):
+            rel = self._relative(f, ball_tracks, ball_detected, hoop_boxes)
+            if rel is None or not (abs(rel[0]) <= 0.5 and 0.5 < rel[1] <= 1.5):
+                continue
+            before = None
+            for g in range(f - 1, max(-1, f - self.drop - 1), -1):
+                before = self._relative(g, ball_tracks, ball_detected, hoop_boxes)
+                if before is not None and before != rel:
+                    break
+                before = None
+            if before is not None and 0.5 < abs(before[0]) <= 2 and -1.5 < before[1] <= 1.5:
+                continue
+            lowest, drops = rel[1], 0
+            for g in range(f + 1, min(len(ball_tracks), f + self.drop + 1)):
+                nxt = self._relative(g, ball_tracks, ball_detected, hoop_boxes)
+                if nxt is None or nxt[1] <= lowest:      # repeated detections hold still for a few frames
+                    continue
+                if abs(nxt[0]) > 0.5:
+                    break
+                lowest, drops = nxt[1], drops + 1
+                if drops >= self.min_drop_frames:
+                    return True
+        return False
 
     def near_hoop(self, ball_tracks, ball_detected, hoop_boxes):
         """Per frame None, or where the ball is relative to the nearest hoop: "above", "rim" or "through"."""
@@ -154,6 +205,8 @@ class ShotDetector:
             for w in a["where"]:
                 seen_above = seen_above or w == "above"
                 made = made or (seen_above and w == "through")
+            if not made and self._drops_through(a, ball_tracks, ball_detected, hoop_boxes):
+                made = True
             ignore = [flyby] if flyby else []
             # After a made basket the other team inbounds. If the shooter's own team has the ball
             # next, the shooter is wrong: in a crowded drive the ball sat in a defender's box

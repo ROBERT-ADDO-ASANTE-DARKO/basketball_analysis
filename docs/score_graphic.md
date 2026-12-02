@@ -33,7 +33,7 @@ The console lists every correction, and the events list marks shots "(score grap
 | 1.0 s, Texas #21 | made | made, confirmed |
 | 14.3 s, Texas #1 | made, with an assist | missed (the ball fell behind the rim) |
 | 16.3 s | made by Texas | made by Ohio State (shooter reassigned) |
-| 28.2 s, Texas #21 | missed, plus a defensive rebound | made |
+| 28.2 s, Texas #21 | missed, plus a defensive rebound | made. Now seen as a make by the ball alone (the ball drops out of the net), and confirmed ([events.md](events.md#makes-not-seen-going-in)) |
 | 33.8 s, Texas | made | made, confirmed. My earlier check called this false, reading the graphic too early: it shows 4→6 only at 38.2 s, 4.4 s later. A putback in a crowd; the shooter is now unknown, not P7 ([events.md](events.md)) |
 | 56.5 s, Texas | made by #21 | made, confirmed. The layup was by an unnumbered teammate whose track was lost in the crowd; it's now placed at the rim with the shooter unknown ([events.md](events.md)) |
 | about 60 s | — | an Ohio State basket the tracking didn't see |

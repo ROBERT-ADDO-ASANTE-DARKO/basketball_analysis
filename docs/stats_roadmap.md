@@ -88,7 +88,7 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 | Team from torso colour without a readable number | video_1 track 5: a blurred dark-jersey player against the light floor reads as the light team | Mask out floor-coloured pixels before taking the jersey colour |
 | False makes and wrong-team shots in scrambles | **Done** where the broadcast has a score graphic ([score_graphic.md](score_graphic.md)): makes, points and the scoring team come from the score's rises, and video_4's totals now match it | Without a graphic: the ball's size and motion near the rim to tell in front of the rim from behind it |
 | Wrong shooter after a crowded drive | **Partly done** ([events.md](events.md)): if the shooter's box isn't at the ball in the 1 s before the attempt, the shot goes to the box that was: placed there, with that player as shooter if on the shooting team, otherwise unknown. Fixes video_4 at 33.8 and 56.5 s. Still open: naming the real shooter when her track was lost in the crowd | Join her track across the gap (as for unnumbered pieces) |
-| Makes not seen going in | A make counts only if the ball is seen above and then through the rim | **Solved by the score graphic** where there is one (video_4 at 28.2 s); otherwise use the inbound rule the other way: if the other team inbounds from the baseline right after a shot, it was probably a make |
+| Makes not seen going in | **Done** ([events.md](events.md#makes-not-seen-going-in)): a make also counts when the ball drops out of the bottom of the net (seen below the rim, then falling straight down). Fixes video_4 at 28.2 s without the score graphic. The inbound rule didn't help: the camera cuts away after most makes, and the teams are often wrong in a scramble. Checked on few misses | More clips with misses under the basket |
 | Team possession after a make | It changes at the inbound, not at the make | Switch possession at the make |
 | Loose-ball recoveries count as passes | video_3: P8 knocked the ball loose and #8 collected it | Require the ball to fly (no long low bounce) between passer and receiver |
 | Out-of-bounds passes | Not detected | Needs the ball's height, which one camera doesn't give; possibly the ball leaving the court region in the image followed by an inbound |
@@ -143,6 +143,6 @@ The items below are kept for reference.
 **Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Accuracy issues (section 6), starting with makes not seen going in.
+1. Accuracy issues (section 6), starting with team possession after a make.
 2. Speed (section 5), when clips get longer.
 3. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

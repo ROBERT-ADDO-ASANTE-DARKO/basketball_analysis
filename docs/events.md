@@ -49,7 +49,9 @@ Checked on contact sheets: the new frames are mostly the real ball (dribbles, in
 
 - **Shot attempt:** the ball (a real detection) comes near a hoop box: within half a box width either side, from 1.5 box heights above it to half a box height below. Frames within 0.5 s form one attempt, and attempts with no new holder in between merge (a layup can come near the hoop twice). Hoops are found by the detector's `Hoop` class, at high confidence in 67 of 73 sampled frames.
 - **Shooter:** the last holder before the attempt.
-- **Make:** within the attempt, the ball is seen above the rim and later below it, inside the rim's width.
+- **Make:** within the attempt, either
+  - the ball is seen above the rim and later below it, inside the rim's width, or
+  - the ball drops out of the bottom of the net: seen just below the rim and inside its width, then lower in each of the next 2 detections within 0.5 s, still inside the width. See [Makes not seen going in](#makes-not-seen-going-in).
 - **Who inbounds after a make:** the other team. If the shooter's own team has the ball next (within 8 s), the shooter is wrong: in a crowded drive the ball sat in a defender's box. The make goes to the last holder from the other team, and the defenders' touches since then aren't possessions (video_4 at 55–57 s: red defenders "held" white #21's layup, which first read as a steal, a pass and a red basket).
 - **Shot position, 2 or 3 points:** the shooter's court position just before the shot, at most 0.5 s before the ball reaches the hoop and not before their last hold. This is checked against the three-point line of the league given with `--league` (below). The last hold alone can be stale: in a contested drive the defenders' touches are discarded, and the shooter's last clean hold may be at the start of the drive.
 - **Shooter at the ball at the release:** if the shooter's box isn't at the ball in any real ball detection during the 1 s before the attempt, the track identities are wrong at the release, and the shot goes to the box that was (below).
@@ -109,7 +111,7 @@ Checked by eye, frame by frame, around every event and every change of holder:
 - **Short clips:** 34 s in all, so few events: 1 make, 3 attempts, 10 passes, 1 turnover.
 - **Loose balls:** a ball knocked loose and collected by a teammate of the player who knocked it counts as a pass between them (video_3: P8 to #8).
 - **The end of video_3 is unresolved:** the shot clock resets at about 7.9 s, so Houston probably got the ball, but it isn't detected clearly enough to count.
-- **Makes need the ball seen above and then through the rim.** A make with the ball undetected at the rim counts as "missed or not seen going in". No rebound is counted until someone holds the ball within 3 s.
+- **Makes need the ball seen going through:** above and then below the rim, or dropping out of the bottom of the net. A make with the ball unseen both in the net and below it counts as "missed or not seen going in". No rebound is counted until someone holds the ball within 3 s.
 - **After a made basket,** team possession changes only when the other team first touches the ball (the inbound), not at the make.
 - **Out-of-bounds passes** aren't detected. The ball's court position can't be measured while it's in the air, and a pass that goes out without a catch leaves no holder change to detect.
 - **Unnumbered players:** events by unnumbered players count for that piece of a player (P labels); see [player_identity.md](player_identity.md).
@@ -166,3 +168,22 @@ The shooter is the last holder before the attempt. In a crowded drive that can b
 
 **Remaining:** the real shooter at 56.5 s was in view until her track was lost. Recovering her needs her track joined across the gap, the same problem as joining unnumbered pieces (roadmap section 6).
 
+## Makes not seen going in
+
+**video_4 at 28.2 s:** #21's jumper went in, but counted as a miss with a defensive rebound until the score graphic corrected it. On the video, the ball is plainly in the net for 0.2 s, but the detector doesn't find it there, or in the air on the way in. It's next detected just under the net, centred, then lower in each detection as it falls into an Ohio State player's hands. A make needed the ball seen above the rim first.
+
+**The rule** (`ShotDetector._drops_through`), in hoop-box units (the box is about the rim's width, and covers the rim and the net):
+1. A detection below the rim and inside its width: from half a box height below the top of the box to half a box height below its bottom, and within half a box width of its centre.
+2. At least 2 more detections within 0.5 s, each lower than the last and still inside the width. The ball may be in someone's hands: a defender often catches it as it leaves the net.
+3. The last detection before it, within 0.5 s, isn't beside the rim (up to 2 box widths out, at rim height). A ball that bounces off the rim to a rebounder under the basket comes in from the side. A ball still in the shooter's hands further out doesn't count against it.
+
+**Results:** video_4 at 28.2 s is now a make from the ball alone, with no false rebound. The score graphic now confirms it instead of correcting it. Nothing else changes on video_1–4 or the SportsMOT clip.
+
+**Tried and dropped: the other team inbounding.** After a make, the other team inbounds from behind the baseline, so a shot followed by that should be a make. It didn't help on the test clips:
+- In this broadcast the camera cuts away within 2 s of most makes (28.2 and 33.8 s), before the inbound.
+- Where the inbound is seen, the rule needs the right teams, and in a scramble they're often wrong. At 1.0 s the shooter's teammate seems to touch the falling ball first. At 56.5 s the shooter is a defender's track, so the inbounder looks like a teammate.
+- Ignoring the teams would make a false make of a miss knocked out of bounds by the defence, which the shooting team inbounds from the baseline.
+
+**Limitations:**
+- **Checked on few misses.** The test clips have 5 shots that weren't makes, none of them a miss falling straight down under the basket. A short miss that drops off the front of the rim to a player directly underneath could pass for a make.
+- **In front of or behind the rim:** in 2D, a ball falling just behind the rim looks like one coming out of the net (video_4 at 14.3 s, already a false make by the above-then-below rule, corrected by the score graphic).
