@@ -13,7 +13,7 @@ from ball_possession import BallPossessionDetector
 from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, print_stats, write_stats_csv
 from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame, spacing_by_frame
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
-from events import PassDetector, ShotDetector, add_event_stats, event_frame, find_assists, find_touches
+from events import PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
 from court_keypoints import LEAGUES, CourtKeypointDetector, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
@@ -151,7 +151,10 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
             shots, notes = apply_score_changes(shots, changes, sides, stretches, readable_frames(readings), fps,
                                                start, len(video_frames))
             print("Score graphic corrections:" + "".join("\n  " + n for n in notes) if notes else "Score graphic: no corrections")
-    events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf),
+    # After a basket the ball is the other team's, and dead until they inbound it (events/dead_ball.py)
+    dead = dead_balls(shots, stretches, player_positions, fps)
+    shots = drop_inbound_shots(shots, dead)
+    events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf, dead),
                     key=event_frame)
     find_assists(events, fps)          # a pass that leads directly to a made basket
 
@@ -162,15 +165,15 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     for st in stretches:
         if (st["holder"], st["start"]) not in ignore:
             holders[st["start"]:st["end"]] = [st["holder"]] * (st["end"] - st["start"])
-    holder_teams = [player_teams.get(h) if h is not None else None for h in holders]
-    team_possession = possession_detector.team_possession(holder_teams)
+    holders, holder_teams, dead_ball_teams = dead_ball_holders(dead, holders, player_teams)
+    team_possession = possession_detector.team_possession(dead_ball_teams)
     possession_shares = possession_detector.possession_share(team_possession)
     print_possession_summary(holders, holder_teams, possession_shares[-1], fps, labels)
 
     # Pressure on the ball handler, team spacing, and how each gained possession crosses half court
     pressure = pressure_by_frame(holders, player_teams, player_positions)
     spacing = spacing_by_frame(player_positions, player_teams)
-    possession_events = possessions(team_possession, holders, player_teams, player_positions, events, fps)
+    possession_events = possessions(team_possession, holders, player_teams, player_positions, events, fps, dead=dead)
     events = sorted(events + possession_events, key=event_frame)
     print_events(events, labels, fps)
     referee_positions = positions_by_frame(referee_estimates, court_positions(referee_tracks, court_homographies), len(video_frames))

@@ -3,6 +3,7 @@
 Sections 2 and 3 of [stats_roadmap.md](stats_roadmap.md). The events come from the order of ball holders ([ball_possession.md](ball_possession.md)) and the ball's position relative to the hoop:
 - `events/pass_detector.py`: passes and turnovers, and the cleaned holder stretches that everything else uses
 - `events/shot_detector.py`: shots, makes, 2 or 3 points, and rebounds
+- `events/dead_ball.py`: from a basket to the inbound
 - `drawers/events_drawer.py`: the overlays
 
 ## Ball tracking first
@@ -65,6 +66,7 @@ For each change of holder in the cleaned stretches:
 | Rule | Why |
 |---|---|
 | No shot attempt in between | Then it's a rebound or an inbound, not a pass or turnover. This is what separates a missed shot and a defensive rebound from a turnover. |
+| The ball isn't dead | Between a basket and the inbound nothing counts ([below](#from-a-basket-to-the-inbound)). |
 | At most 1.5 s with nobody holding the ball | Longer gaps are loose balls or out of bounds. |
 | Not the same player | Two tracks can sit on one player for a while (video_3: two boxes on Harden). If the passer's box at the release and the receiver's at the catch overlap at IoU ≥ 0.3, it's one person. The nearest frame with each box is used, because duplicate boxes often take turns. But if both boxes are there and apart (IoU under 0.1) in at least 3 frames in the second before the release, and again in the second after the catch, they're two people meeting for a **handoff**. In the test clips, duplicate boxes never pass both halves of that. |
 | A teammate at least 1 m away: a **pass** | Closer is the holder detection switching in a scramble. |
@@ -100,7 +102,7 @@ Checked by eye, frame by frame, around every event and every change of holder:
 | video_2 | Passes #2 → #1 (6.7 m), #1 → #23 (4.3 m), #23 → #12 (7.8 m), #12 → #23 (7.6 m), then #23's shot at 5.2 s | White moves the ball around the perimeter: a kick-out from #2's drive, #1 to #23 over #12's head, then #23 to #12, who catches it overhead and passes straight back within 0.1 s. "#1" is white #11, whose number reads as "1" ([player_identity.md](player_identity.md)). |
 | video_3 | Pass P6 → #12 (8.4 m), turnover by red #12 stolen by white P8 (2.0 s), pass P8 → #8, then #8 → #18 and #18 → P8 | Harden (P6) drives and passes to #12 at the top of the lane. White P8 strips #12, the ball comes loose in a scramble, and white #8 collects it at 3.7 s; the shot clock resets. Sacramento then moves the ball: #8 → #18 → P8. "P8 → #8" is really P8 knocking the ball loose and #8 collecting it. |
 | video_4 (0–10 s) | #21's 2-point shot, made; pass #3 → #22 | The scoreboard goes to 0–2. |
-| video_4 (20.3–30.3 s) | Passes #1 → #35 (4.1 m) and #35 → #21 (1.2 m), #21's 2-point shot, made; pass P7 → #12 | Texas #1 passes past a defender to #35, who dribbles to the elbow and hands off to #21. She dribbles and hits the jumper. The last pass is Ohio State's #1 handing the ball to #3 (labelled #12) to inbound after the basket. |
+| video_4 (20.3–30.3 s) | Passes #1 → #35 (4.1 m) and #35 → #21 (1.2 m), #21's 2-point shot, made | Texas #1 passes past a defender to #35, who dribbles to the elbow and hands off to #21. She dribbles and hits the jumper. Ohio State's #1 then hands the ball to #3 to inbound, which isn't a pass. |
 | video_4 (51.2–61.1 s) | #21's 2-point shot, made | Texas: #21 brings the ball up, drives into a crowd and scores (7 → 9). Red #12 grabs the ball under the net and P1 inbounds. |
 
 **Fixed in this round:**
@@ -115,12 +117,12 @@ Checked by eye, frame by frame, around every event and every change of holder:
 
 ## Limitations
 
-- **Handing the ball over to inbound counts as a pass** (video_4 at 29.7 s), although the ball is dead after a basket.
+- **video_4 at 13–15 s is wrong:** Ohio State's #22 drives from her own half and takes the 14.3 s shot herself. It comes out as a steal by Texas #21 (whose box moves onto her), a pass to #1 and a miss by #1. The court mapping is also mirrored there: players at the left basket get positions near the right one, so Texas's next possession reads "started in the front court".
 - **Short clips:** 34 s in all, so few events: 1 make, 3 attempts, 10 passes, 1 turnover.
 - **Loose balls:** a ball knocked loose and collected by a teammate of the player who knocked it counts as a pass between them (video_3: P8 to #8).
 - **The end of video_3 is unresolved:** the shot clock resets at about 7.9 s, so Houston probably got the ball, but it isn't detected clearly enough to count.
 - **Makes need the ball seen going through:** above and then below the rim, or dropping out of the bottom of the net. A make with the ball unseen both in the net and below it counts as "missed or not seen going in". No rebound is counted until someone holds the ball within 3 s.
-- **After a made basket,** team possession changes only when the other team first touches the ball (the inbound), not at the make.
+- **Baskets known only from the score graphic** don't change team possession, because when they went in isn't known.
 - **Out-of-bounds passes** aren't detected. The ball's court position can't be measured while it's in the air, and a pass that goes out without a catch leaves no holder change to detect.
 - **Unnumbered players:** events by unnumbered players count for that piece of a player (P labels); see [player_identity.md](player_identity.md).
 - **Crowd look-alikes:** while the real ball is undetected, the ball marker can sit on a spot in the crowd for a moment. Possession isn't affected.
@@ -195,3 +197,30 @@ The shooter is the last holder before the attempt. In a crowded drive that can b
 **Limitations:**
 - **Checked on few misses.** The test clips have 5 shots that weren't makes, none of them a miss falling straight down under the basket. A short miss that drops off the front of the rim to a player directly underneath could pass for a make.
 - **In front of or behind the rim:** in 2D, a ball falling just behind the rim looks like one coming out of the net (video_4 at 14.3 s, already a false make by the above-then-below rule, corrected by the score graphic).
+
+## From a basket to the inbound
+
+When the ball goes in, it belongs to the other team, and it's dead until they throw it in. Team possession used to change only when that team first held the ball, up to 3.8 s later. What happened to the dead ball also counted as play.
+
+**The dead ball** (`dead_balls`) starts when the ball goes through the net. It ends at the first of:
+- **The inbound:** a player of the other team lets go of the ball behind the baseline, or at most 0.5 m inside it. Without a court position, a hold of at least 1 s counts as the inbounder's, because collecting the ball and handing it over is quicker.
+- **The inbound wasn't seen:** someone holds the ball 8 m or more from the baseline, another shot is taken, or 8 s have passed.
+
+**What it changes:**
+- **Team possession** belongs to the other team from the moment the ball goes in. Touches by the scoring team (catching the ball under the net) don't count as theirs.
+- **Passes, turnovers and steals** while the ball is dead aren't counted. The inbound pass itself is.
+- **An inbound pass flying past the hoop** isn't a shot.
+- **The time to cross half court** runs from the inbound, not the basket.
+- **After the score graphic moves a basket to the other team,** that team's touches before it count as its possession again. They had been set aside as a defence contesting the shot.
+
+**Results,** checked on the video (only video_4 has baskets, so nothing else changes):
+
+| video_4 | Before | Now |
+|---|---|---|
+| 1.0 s, Texas basket | Ohio State's ball from 5.8 s | From 2.0 s, when it goes in |
+| 15.2–16.9 s, Ohio State rebound and basket | Texas's ball, then Ohio State's after their own basket | Ohio State's ball until it goes in at 16.9 s, then Texas's |
+| 17.1 s | Turnover, stolen by Texas #35 | Nothing: #35 is collecting the ball to inbound |
+| 19.9 s | Missed shot by Texas #35 | Her inbound pass, past the hoop to a teammate |
+| 29.7 s | Ohio State pass | Nothing: handing the ball to the inbounder |
+| 36.3 s | Turnover, stolen by Texas #21 | Nothing: Ohio State still had to inbound |
+| 70.9 and 71.9 s | Two Ohio State passes | Nothing. Neither was one; Texas steals the inbound here and scores again, which isn't detected |

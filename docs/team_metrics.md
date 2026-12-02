@@ -20,7 +20,7 @@ The averages are split by whether the team had the ball (offense) or not (defens
 
 ## Transition vs half court
 
-For each possession a team gains during the clip: the time from gaining the ball until its ball handler crosses half court into the attacking half.
+For each possession a team gains during the clip: the time from gaining the ball until its ball handler crosses half court into the attacking half. After a basket the possession starts when the ball goes in, but the time runs from the inbound ([events.md](events.md#from-a-basket-to-the-inbound)).
 
 | Kind | Meaning |
 |---|---|

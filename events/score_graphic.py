@@ -177,6 +177,10 @@ def apply_score_changes(events, changes, sides, stretches, readable, fps, start,
             if team is not None and e["team"] != team:
                 e["shooter"] = last_holder(stretches, team, e["frame"], int(max_holder_gap_s * fps))
                 e["team"] = team
+                # Touches by the scoring team were set aside as a defence contesting the shot; they're
+                # its possession (video_4 at 15.2 s: Ohio State's rebound before their basket)
+                own = {(st["holder"], st["start"]) for st in stretches if st["team"] == team}
+                e["ignore"] = [k for k in e.get("ignore", []) if k not in own]
                 e["xy"] = None                        # the position was the wrong player's
                 changed.append(f"shooter -> team {team}")
             e["score"] = "confirmed"

@@ -12,6 +12,8 @@ detection a missed shot and a defensive rebound can't be told from a turnover. S
 """
 import numpy as np
 
+from .dead_ball import is_dead
+
 
 class PassDetector:
     def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_same_iou=0.3, min_hold_conf=0.2,
@@ -165,7 +167,7 @@ class PassDetector:
                 return later["start"] - stretches[k]["start"]
         return None                          # kept to the end of the clip: can't tell how long
 
-    def detect(self, holders, player_teams, positions, shots=(), touches=(), player_tracks=None, ball_conf=None):
+    def detect(self, holders, player_teams, positions, shots=(), touches=(), player_tracks=None, ball_conf=None, dead=()):
         """
         holders:      per frame the player ID holding the ball, or None (BallPossessionDetector.detect)
         player_teams: {player ID: team}, from the player identities (jersey_numbers.PlayerIdentifier).
@@ -177,6 +179,7 @@ class PassDetector:
                       "ignore" (the ball rising past a box, contested touches) aren't possessions
         touches:      quick catch-and-pass touches (find_touches)
         player_tracks: per frame boxes, to skip "passes" between two tracks on one player
+        dead:         from each basket to the inbound (dead_balls): exchanges then aren't events
 
         There is no ball-speed check: holder stretches start and end at the possession smoothing's
         boundaries, accurate to a few frames, so a real short pass often has no gap at all (video_3:
@@ -200,6 +203,8 @@ class PassDetector:
             if a["holder"] == b["holder"] or b["start"] - a["end"] > self.max_gap:
                 continue
             if any(a["start"] <= f <= b["start"] for f in shot_frames):
+                continue
+            if is_dead(dead, a["end"] - 1, b["start"]):
                 continue
             if player_tracks is not None and self._same_player(player_tracks, a, b):
                 continue

@@ -96,13 +96,14 @@ def attacking_sides(events, holders, player_teams, positions, late_share=0.4):
     return {t: late[t][0] if t in late else None for t in (1, 2)}
 
 
-def possessions(team_possession, holders, player_teams, positions, events, fps, transition_s=4.0):
+def possessions(team_possession, holders, player_teams, positions, events, fps, transition_s=4.0, dead=()):
     """
     The possessions teams gain during the clip, as events {"type": "possession", "team", "start",
     "frame" (crossing, or start), "seconds" (to cross half court, or None), "kind"}. kind is
     "transition" (crossed within transition_s), "half court" (crossed later), "front court" (the
     holder never had to cross: an offensive rebound or a front-court inbound) or "unknown" (no
-    position, or the clip ended first). The possession running when the clip starts is skipped.
+    position, or the clip ended first). After a basket the possession starts when the ball goes in, but
+    the time to cross half court runs from the inbound (dead: events.dead_balls). The possession running when the clip starts is skipped.
     """
     sides = attacking_sides(events, holders, player_teams, positions)
     out = []
@@ -133,7 +134,8 @@ def possessions(team_possession, holders, player_teams, positions, events, fps, 
         elif crossed is None:
             kind, seconds, frame = "unknown", None, start      # never crossed before the clip ended
         else:
-            seconds = (crossed - start) / fps
+            live = max([start] + [d["live"] for d in dead if d["start"] == start and d["live"] <= crossed])
+            seconds = (crossed - live) / fps
             kind = "transition" if seconds <= transition_s else "half court"
             frame = crossed
         out.append({"type": "possession", "team": team, "start": start, "frame": frame, "seconds": seconds, "kind": kind})

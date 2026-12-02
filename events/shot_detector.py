@@ -74,8 +74,8 @@ class ShotDetector:
 
     def _drops_through(self, a, ball_tracks, ball_detected, hoop_boxes):
         """
-        Does the ball drop out of the bottom of the net during attempt a? A detection below the rim
-        and inside its width, then at least min_drop_frames more within drop_s, each lower and still
+        The frame where the ball drops out of the bottom of the net during attempt a, or None. A
+        detection below the rim and inside its width, then at least min_drop_frames more within drop_s, each lower and still
         inside the width (a held ball counts: a defender often catches it under the net). The last
         detection before it, within drop_s, must not be beside the rim (up to 2 box widths out, at
         rim height): a ball bouncing off the rim and caught by a rebounder under the basket comes
@@ -102,8 +102,8 @@ class ShotDetector:
                     break
                 lowest, drops = nxt[1], drops + 1
                 if drops >= self.min_drop_frames:
-                    return True
-        return False
+                    return f
+        return None
 
     def near_hoop(self, ball_tracks, ball_detected, hoop_boxes):
         """Per frame None, or where the ball is relative to the nearest hoop: "above", "rim" or "through"."""
@@ -159,7 +159,8 @@ class ShotDetector:
                        to check the shooter is at the ball at the release
 
         Returns a time-ordered list of events:
-            {"type": "shot", "frame", "end", "shooter", "team", "made" (bool), "points" (2, 3 or None)}
+            {"type": "shot", "frame", "end", "shooter", "team", "made" (bool), "points" (2, 3 or None),
+             "through" (the frame the ball goes in, or the attempt's end)}
             {"type": "rebound", "frame", "player", "team", "offensive" (bool), "shot" (frame of the shot)}
         """
         where = self.near_hoop(ball_tracks, ball_detected, hoop_boxes)
@@ -170,8 +171,9 @@ class ShotDetector:
             if attempts and f - attempts[-1]["end"] <= self.join:
                 attempts[-1]["end"] = f
                 attempts[-1]["where"].append(w)
+                attempts[-1]["frames"].append(f)
             else:
-                attempts.append({"start": f, "end": f, "where": [w]})
+                attempts.append({"start": f, "end": f, "where": [w], "frames": [f]})
 
         # A layup can bring the ball near the hoop twice (on the way up, then off the rim); with no
         # new holder in between it's one attempt
@@ -183,6 +185,7 @@ class ShotDetector:
                                   for s in stretches):
                 merged[-1]["end"] = a["end"]
                 merged[-1]["where"] += a["where"]
+                merged[-1]["frames"] += a["frames"]
             else:
                 merged.append(a)
         attempts = merged
@@ -201,12 +204,16 @@ class ShotDetector:
                 flyby = (shooter["holder"], shooter["start"])
                 shooter = before[-2]
             seen_above = False
-            made = False
-            for w in a["where"]:
+            through = None                                    # the frame the ball goes in
+            for f, w in zip(a["frames"], a["where"]):
                 seen_above = seen_above or w == "above"
-                made = made or (seen_above and w == "through")
-            if not made and self._drops_through(a, ball_tracks, ball_detected, hoop_boxes):
-                made = True
+                if through is None and seen_above and w == "through":
+                    through = f
+            if through is None:
+                through = self._drops_through(a, ball_tracks, ball_detected, hoop_boxes)
+            made = through is not None
+            if made:
+                a["through"] = through
             ignore = [flyby] if flyby else []
             # After a made basket the other team inbounds. If the shooter's own team has the ball
             # next, the shooter is wrong: in a crowded drive the ball sat in a defender's box
@@ -235,7 +242,7 @@ class ShotDetector:
                 events.append({"type": "shot", "frame": a["start"], "end": a["end"], "shooter": shooter["holder"],
                                "team": shooter["team"], "made": made, "points": points, "release": release,
                                "ignore": ignore, "xy": None if xy is None else (float(xy[0]), float(xy[1])),
-                               "release_box": pid})
+                               "release_box": pid, "through": a.get("through", a["end"])})
                 self._add_rebound(events, a, shooter, made, stretches, ignore)
                 continue
             # Where the shot was taken from: the shooter's position at most max_flight before the ball
@@ -251,7 +258,7 @@ class ShotDetector:
             points = (3 if is_three(xy, self.league) else 2) if xy is not None else None
             events.append({"type": "shot", "frame": a["start"], "end": a["end"], "shooter": shooter["holder"],
                            "team": shooter["team"], "made": made, "points": points, "release": release, "ignore": ignore,
-                           "xy": None if xy is None else (float(xy[0]), float(xy[1]))})
+                           "xy": None if xy is None else (float(xy[0]), float(xy[1])), "through": a.get("through", a["end"])})
             self._add_rebound(events, a, shooter, made, stretches, ignore)
         return events
 
