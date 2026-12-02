@@ -14,7 +14,8 @@ import numpy as np
 
 
 class PassDetector:
-    def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_same_iou=0.3, min_hold_conf=0.2):
+    def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_same_iou=0.3, min_hold_conf=0.2,
+                 clear_conf=0.5, min_clear_frames=2, min_seen_share=0.8, min_apart_frames=3):
         self.fps = fps
         self.max_gap = int(round(max_gap_s * fps))
         # A steal keeps the ball: the new team must hold on this long (nobody holding it in between
@@ -29,6 +30,15 @@ class PassDetector:
         # 0.25-0.88; chains of weak look-alikes on a player (video_3: a ball-like spot on red #2
         # while the real ball was lost in a scramble) 0.00-0.12
         self.min_hold_conf = min_hold_conf
+        # Or the ball is detected in nearly every frame and clearly in some: a ball in front of a
+        # player's head or arms is faint for part of a real hold (video_4 at 20.3 s: white #1 about to
+        # pass, 0.73 and 0.59, then 0.12)
+        self.clear_conf = clear_conf
+        self.min_clear_frames = min_clear_frames
+        self.min_seen_share = min_seen_share
+        # Two boxes that overlap at the handover are still two people if both are there and apart in
+        # this many frames in the second before it, and again in the second after it: a handoff
+        self.min_apart_frames = min_apart_frames
         # A pass through traffic passes opponents' boxes: a short "possession" by the other team
         # between two holders of one team is the ball flying past, not a turnover and a steal back
         self.max_flyby = int(round(max_flyby_s * fps))
@@ -87,24 +97,49 @@ class PassDetector:
         touches: one-frame touches (find_touches), added as one-frame stretches where nobody holds
         the ball, so a catch-and-pass counts as a pass in and a pass out.
         ball_conf: per frame the selected ball's detection confidence (0 where not detected);
-        stretches where the ball was mostly unseen (median below min_hold_conf) are dropped.
+        stretches where the ball was mostly unseen are dropped (_ball_seen).
         """
         stretches = self.stretches(holders, player_teams)
         if ball_conf is not None:
-            stretches = [st for st in stretches
-                         if np.median(ball_conf[st["start"]:st["end"]]) >= self.min_hold_conf]
+            stretches = [st for st in stretches if self._ball_seen(ball_conf[st["start"]:st["end"]])]
         for f, pid in touches:
             if holders[f] is None:
                 stretches.append({"holder": pid, "team": player_teams.get(pid), "start": f, "end": f + 1, "touch": True})
         stretches.sort(key=lambda st: st["start"])
         return self._drop_flybys(stretches)
 
+    def _ball_seen(self, conf):
+        """Was the ball really seen during a hold? conf: its detection confidence per frame, 0 where undetected."""
+        conf = np.asarray(conf)
+        return bool(np.median(conf) >= self.min_hold_conf
+                    or ((conf >= self.clear_conf).sum() >= self.min_clear_frames and (conf > 0).mean() >= self.min_seen_share))
+
+    @staticmethod
+    def _iou(p, q):
+        x1, y1, x2, y2 = p["bbox"]
+        u1, v1, u2, v2 = q["bbox"]
+        inter = max(0, min(x2, u2) - max(x1, u1)) * max(0, min(y2, v2) - max(y1, v1))
+        union = (x2 - x1) * (y2 - y1) + (u2 - u1) * (v2 - v1) - inter
+        return inter / union if union > 0 else 0.0
+
+    def _seen_apart(self, player_tracks, a, b):
+        """Are both holders' boxes there and apart, both in the second before the release and in the second after the catch?"""
+        def apart(frames):
+            return sum(a["holder"] in player_tracks[f] and b["holder"] in player_tracks[f]
+                       and self._iou(player_tracks[f][a["holder"]], player_tracks[f][b["holder"]]) < 0.1 for f in frames)
+        second = int(round(self.fps))
+        return (apart(range(max(0, a["end"] - second), a["end"])) >= self.min_apart_frames
+                and apart(range(b["start"], min(len(player_tracks), b["start"] + second))) >= self.min_apart_frames)
+
     def _same_player(self, player_tracks, a, b):
         """
         Do the two holders' boxes overlap heavily at the handover (two tracks on one player)? The
         passer's box at the release is compared with the receiver's at the catch, and both in each
         of those frames: duplicate tracks often take turns, one box missing while the other is there.
+        Not if both were seen apart before and after (_seen_apart): two players meeting for a handoff.
         """
+        if self._seen_apart(player_tracks, a, b):
+            return False
         release, catch = a["end"] - 1, b["start"]
 
         def box_near(pid, frames):
@@ -118,14 +153,8 @@ class PassDetector:
         for f in (release, catch):
             pairs.append((player_tracks[f].get(a["holder"]), player_tracks[f].get(b["holder"])))
         for pa, pb in pairs:
-            if pa is not None and pb is not None:
-                x1, y1, x2, y2 = pa["bbox"]
-                u1, v1, u2, v2 = pb["bbox"]
-                iw, ih = max(0, min(x2, u2) - max(x1, u1)), max(0, min(y2, v2) - max(y1, v1))
-                inter = iw * ih
-                union = (x2 - x1) * (y2 - y1) + (u2 - u1) * (v2 - v1) - inter
-                if union > 0 and inter / union >= self.max_same_iou:
-                    return True
+            if pa is not None and pb is not None and self._iou(pa, pb) >= self.max_same_iou:
+                return True
         return False
 
     def _kept(self, stretches, k):

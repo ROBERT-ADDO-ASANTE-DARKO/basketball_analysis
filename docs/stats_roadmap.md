@@ -37,7 +37,7 @@ Everything builds on what the pipeline already produces per frame:
 
 ## 3. Shots and scoring
 
-**Status: done** (see [events.md](events.md)): shot attempts, makes, 2 or 3 points, field goal %, points, rebounds, assists and the shot chart (an image per clip, and live on the minimap), with the three-point line of the chosen league (`--league`, section 5). Assists are untested on real footage, because no test clip has an assisted basket.
+**Status: done** (see [events.md](events.md)): shot attempts, makes, 2 or 3 points, field goal %, points, rebounds, assists and the shot chart (an image per clip, and live on the minimap), with the three-point line of the chosen league (`--league`, section 5). Assists have one real example so far (video_4, #35 to #21 before the 28.2 s basket).
 
 The detector has a `Hoop` class. Hoop boxes can be cached like the referee boxes and tracked like the ball.
 

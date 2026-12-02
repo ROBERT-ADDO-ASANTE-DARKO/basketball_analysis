@@ -46,7 +46,7 @@ The detector and our digit reader were trained on Modal by `training/train_jerse
 The per-frame teams are smoothed (a centred majority over 0.5 s). Each run is relabelled by a vote in which number crops count 5×. Doubtful runs are then absorbed by their longer neighbour:
 - **Short:** under 0.5 s.
 - **Occlusion:** under 1 s between two runs of the same team, i.e. an opponent passing in front.
-- **Impure:** less than 75% of the weighted votes agree. Real swaps are 82–100% one color or backed by number crops. Opponents overlapping the torso patch for a while gave 67–68% with no number crop.
+- **Impure:** less than 75% of the weighted votes agree. Real swaps are 82–100% one color or backed by number crops. Opponents overlapping the torso patch for a while gave 67–68% with no number crop. A run of at least 1 s with 3 or more confidently read number crops in its own colour is kept: those crops are the backing. In video_4 (20–25 s) one box went from white #1 to red #22 to white #35, and four blurred crops of the wrong colour, read at only 0.7, made the 2.4 s on red #22 look impure. All three became one white "#22". Trusting only confident crops everywhere fixed that too, but split video_2's #23, whose torso reads as the wrong team.
 
 **Exception: a run that reads its own number.** The occlusion and impure rules don't absorb a run whose confident readings show at least 3 times a number different from the readings on both sides of it. Then the box really sat on another player. In video_4, a red #5's track sat on white #9 for 0.8 s, and absorbing that stretch made a "red #9".
 - **Colour alone isn't enough evidence:** an opponent overlapping a number crop can tint it. Protecting runs on colour alone made a "red #35" out of white #35 with a red defender in front.
@@ -75,11 +75,11 @@ A player lost for a moment, in a crowd or at the frame edge, comes back under a 
 | Check | Rule |
 |---|---|
 | Team and number | Same team; not two different numbers |
-| Time | They overlap by at most 2 frames, and B starts at most 1.5 s after A's last frame before it |
-| Position | A's last court position and B's first are at most 1.0 m + 2.5 m/s × the gap apart, each taken at its frame with a court position nearest the join (within 5 frames). If A comes back within 1.5 s after B ends (B filled a gap in A), B's end and A's return must pass too |
+| Time | They overlap by at most 2 frames, or under 0.25 s if A ends there (one box slides onto a player while the old box lingers on them). B starts at most 1.5 s after A's last frame before it |
+| Position | A's last court position and B's first are at most 1.0 m + 2.5 m/s × the gap apart, each taken at its frame with a court position nearest the join (within 5 frames). If A comes back within 1.5 s after B ends (B filled a gap in A), B's end and A's return must pass too. Pieces that overlap are compared at the same moment instead: at most 1.0 m apart (median over the shared frames) |
 | Jersey | In the 0.5 s at each end of the join, most frames show that team's jersey |
 
-The pair with the smallest distance (as a share of the distance allowed) is joined first, then the candidates are recomputed. So a chain of pieces can join one by one, and a numbered player can absorb several unnumbered pieces filling its gaps. A numbered player keeps its ID; otherwise the longer piece does.
+The pair with the smallest distance in metres is joined first (not the smallest share of the distance allowed, which favours long gaps: in video_4 it joined #35's dribble to a player 3.0 m away after 1.4 s instead of to #35's own box in the frame before), then the candidates are recomputed. So a chain of pieces can join one by one, and a numbered player can absorb several unnumbered pieces filling its gaps. A numbered player keeps its ID; otherwise the longer piece does.
 
 **Why the jersey check.** A piece's team is a vote over all its frames, but at a join the box may have just moved onto an opponent. Only the last few frames weren't enough: a track often breaks because an opponent passes in front, and those frames show the opponent's jersey. On SportsMOT that refused a correct join, so the check votes over 0.5 s.
 
@@ -125,6 +125,8 @@ See [player_stats.md](player_stats.md).
 | SportsMOT `v_5ekaksddqrc_c003` (ground truth) | IDF1 0.658 → **0.681**, HOTA 0.586 → 0.605; IDs for the 10 players 33 → 26. 7 joins; one wrong, a 51-frame piece that already had the wrong team |
 | video_4 (6 live shots) | Unnumbered players across the shots 84 → 66. Numbered players gain the pieces filling their gaps: Ohio State #22 35.5 → 40.6 s on screen, Texas #1 30.0 → 32.5 s. Events unchanged. Joins checked on contact sheets; two borderline joins were refused by the jersey check |
 | video_1–3 | 1–2 joins each, or none: a 1-frame piece joins #8 (video_1); #20 takes two short pieces of one track on either side of it (video_2) |
+
+**The handover rules** (overlap up to 0.25 s, comparing at the same moment, closest in metres first) and the number-crop rule in step 2 changed only video_4 at 20–30 s: the ball handler there is #35 from 0 to 10 s instead of three players. The other nine stretches and the SportsMOT scores are identical.
 
 What's left on SportsMOT is mostly long pieces many seconds apart (players leaving the view and coming back), which position and time can't bridge, and numbered tracks that spent part of their time on another player.
 

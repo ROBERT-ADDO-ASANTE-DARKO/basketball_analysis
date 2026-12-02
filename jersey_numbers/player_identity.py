@@ -147,13 +147,14 @@ def _segment_numbers(reads, penalty):
 class PlayerIdentifier:
     def __init__(self, fps, min_conf=0.7, team_window_s=0.5, min_team_run_s=0.5, max_occlusion_s=1.0,
                  crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2,
-                 join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5):
+                 join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5, handover_s=0.25):
         self.fps = fps
         self.join_gap = join_gap_s * fps              # longest gap between two pieces that are joined
         self.join_base_m = join_base_m                # distance allowed across a join: base + speed x gap
         self.join_speed = join_speed
         self.join_edge_frames = join_edge_frames      # frames at each end of a join whose position is compared
         self.join_jersey = max(1, int(round(join_jersey_s * fps)))   # frames at each end whose jersey is checked
+        self.handover = int(round(handover_s * fps))  # longest overlap when one box takes over a player from another
         self.min_conf = min_conf                                  # readings below this are ignored
         self.team_window = max(1, int(round(team_window_s * fps))) | 1   # odd, centered
         self.min_team_run = max(1, int(round(min_team_run_s * fps)))
@@ -187,7 +188,10 @@ class PlayerIdentifier:
              passing in front, not a swap
            - runs whose weighted votes agree with their team less than min_team_purity of the
              time: an opponent overlapping the torso patch for a while, without a single number
-             crop to back the change (a real swap is usually 85-100% one color)
+             crop to back the change (a real swap is usually 85-100% one color). A run of at least
+             max_occlusion with min_swap_crops confidently read crops in its color is kept: in video_4
+             a box went from white #1 to red #22 to white #35, and four blurred crops (read at 0.7)
+             of the wrong color made the 2.4 s on red #22 look doubtful
            Neither of the last two applies to a run whose confident readings show a different
            number from the runs on both sides (at least min_swap_crops of them): then the box
            really was on another player. In video_4 a red #5's track sat on white #9 for 0.8 s,
@@ -249,6 +253,11 @@ class PlayerIdentifier:
             counts = votes(run)
             return counts[run[0]] / sum(counts.values()) if counts else 1.0
 
+        def backed(run):
+            """At least min_swap_crops confidently read number crops in the run's team colour, and most of them."""
+            sure = Counter(crop[i] for i in range(run[1], run[2]) if numbers[i] is not None and crop[i] is not None)
+            return sure[run[0]] >= self.min_swap_crops and sure[run[0]] * 2 > sum(sure.values())
+
         length = lambda r: r[2] - r[1]
         runs = relabel(_runs(smooth))
         while len(runs) > 1:
@@ -257,7 +266,8 @@ class PlayerIdentifier:
                         if length(runs[k]) < self.max_occlusion and runs[k - 1][0] == runs[k + 1][0]
                         and not other_player(runs, k)]
             impure = [k for k in range(len(runs))
-                      if purity(runs[k]) < self.min_team_purity and not other_player(runs, k)]
+                      if purity(runs[k]) < self.min_team_purity and not other_player(runs, k)
+                      and not (length(runs[k]) >= self.max_occlusion and backed(runs[k]))]
             candidates = short or occluded or impure
             if not candidates:
                 break
@@ -399,10 +409,15 @@ class PlayerIdentifier:
 
     def _join_cost(self, positions, a, a_frames, b, b_frames):
         """
-        Distance between a's court position at its frames nearest the join and b's, as a share of
-        the distance allowed (join_base_m + join_speed x the gap): at most 1 to join. None if
-        either side has no position near the join.
+        Distance in metres between a's court position at its frames nearest the join and b's. None if
+        it's more than allowed (join_base_m + join_speed x the gap), or either side has no position
+        near the join. If they overlap, they're compared at the same moment instead: the median distance
+        over the frames with both, at most join_base_m.
         """
+        both = [f for f in positions[a] if f in positions[b]]
+        if both:
+            distance = float(np.median([math.dist(positions[a][f], positions[b][f]) for f in both]))
+            return distance if distance <= self.join_base_m else None
         fa, fb = max(a_frames), min(b_frames)
         pa = [f for f in positions[a] if fa - self.join_edge_frames <= f <= fa]
         pb = [f for f in positions[b] if fb <= f <= fb + self.join_edge_frames]
@@ -410,14 +425,16 @@ class PlayerIdentifier:
             return None
         pa, pb = max(pa), min(pb)
         allowed = self.join_base_m + self.join_speed * (pb - pa) / self.fps
-        return math.dist(positions[a][pa], positions[b][pb]) / allowed
+        distance = math.dist(positions[a][pa], positions[b][pb])
+        return distance if distance <= allowed else None
 
     def join(self, video_frames, tracks, players, assignment, homographies, team_assigner):
         """
         Join players whose pieces continue each other (step 5 of the module docstring). Player B
         joins player A if:
         - same team, and not two different numbers
-        - they overlap in at most max_overlap_frames frames
+        - they overlap in at most max_overlap_frames frames, or up to handover_s if A ends there: one
+          box slides onto a player while the old box lingers on them (video_4: white #35's dribble)
         - B starts at most join_gap after A's last frame before it, and A's position there and B's
           first are within join_base_m + join_speed x the gap. If A comes back within join_gap after
           B ends, the same holds for B's end and A's return (B filled a gap in A).
@@ -426,7 +443,9 @@ class PlayerIdentifier:
           shows the opponent's jersey there (video_1: a navy piece and a white one, both labelled
           team 1). Not just the last few frames: a track often breaks because an opponent passed
           in front, and those frames show the opponent's jersey (SportsMOT: a correct join refused).
-        The best pair (lowest distance share) is joined first, then the candidates are recomputed.
+        The closest pair (in metres) is joined first, then the candidates are recomputed. Not the lowest
+        share of the distance allowed: that favours long gaps, which allow more (video_4: a piece 3.0 m
+        away after 1.4 s was preferred to the same player's box 1.1 m away in the frame before).
         A numbered player keeps its ID; otherwise the longer one does.
         Returns (tracks, players, assignment) re-keyed by the surviving IDs.
         """
@@ -456,7 +475,7 @@ class PlayerIdentifier:
             return votes[team] * 2 >= sum(votes.values())
 
         rejected = set()
-        self.joins = []                                 # (kept ID, joined ID, distance share) for the console
+        self.joins = []                                 # (kept ID, joined ID, metres) for the console
         self.rejected_joins = []                        # (A, B) refused on the jersey check
         while True:
             candidates = []
@@ -470,19 +489,20 @@ class PlayerIdentifier:
                         continue
                     if info[a]["number"] and info[b]["number"] and info[a]["number"] != info[b]["number"]:
                         continue
-                    if len(frames[a] & frames[b]) > self.max_overlap_frames:
+                    shared = len(frames[a] & frames[b])
+                    if shared > self.max_overlap_frames and not (max(frames[a]) < b_end and max(frames[a]) - b_start < self.handover):
                         continue
                     before = sorted(f for f in frames[a] if f < b_start)
                     if not before or b_start - before[-1] > self.join_gap:
                         continue
                     cost = self._join_cost(positions, a, before, b, b_frames)
-                    if cost is None or cost > 1:
+                    if cost is None:
                         continue
                     edges = [(a, before[-self.join_jersey:]), (b, b_frames[:self.join_jersey])]
                     after = sorted(f for f in frames[a] if f > b_end)
                     if after and after[0] - b_end <= self.join_gap:
                         back = self._join_cost(positions, b, b_frames, a, after)
-                        if back is None or back > 1:
+                        if back is None:
                             continue
                         cost = max(cost, back)
                         edges += [(b, b_frames[-self.join_jersey:]), (a, after[:self.join_jersey])]
