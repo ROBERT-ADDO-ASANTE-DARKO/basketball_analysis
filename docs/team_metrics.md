@@ -47,7 +47,7 @@ The possession already running when the clip starts is skipped, because how it b
 |---|---|---|---|
 | video_1 (fast break) | #8 (dark): nearest defender 2.4 m on average, within 1.5 m 32% of the time | Too few players in view on either team for a fair comparison | Team 2: transition, crossed half court 0.9 s after taking the ball |
 | video_2 (half court) | White's ball handlers: nearest defender 2.4 m on average, within 1.5 m 40% of the time; #2 on his drive 1.4 m | White's offense 48 m² (7.5 m apart) against navy's packed defence of 15 m² (4.7 m apart) | None |
-| video_3 | Houston's #12 0.7 m on average, just before he lost the ball | Houston's offense 43 m², Sacramento's 18 m² | Sacramento: transition after the steal, 1.5 s to cross once #8 is seen with the ball (about 2.5 s from when he gets it, hidden in a crowd) |
+| video_3 | Houston's #12 0.7 m on average, just before he lost the ball | Houston's offense 43 m², Sacramento's 18 m² | Sacramento: transition after the steal, 1.5 s to cross half court (the shot clock confirms the steal at 3.8 s) |
 | video_4 (0–10 s, 51–61 s) | Texas's ball handlers 1.0 m and 1.7 m on average (drives into crowds) | Small areas (close camera) | Ohio State, after each Texas basket: not seen crossing before the clip ends |
 
 Each possession classification above matches the video.

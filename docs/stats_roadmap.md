@@ -96,7 +96,7 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 | Loose-ball recoveries count as passes | **Done for balls in the air** ([ball_possession.md](ball_possession.md#a-ball-in-flight-isnt-held)): a "hold" that follows a projectile's path is the ball flying past. video_3's false steal by P8 and pass to #8 are now a steal by #8 | Balls that bounce or roll loose |
 | Out-of-bounds passes | Not detected | Needs the ball's height, which one camera doesn't give; possibly the ball leaving the court region in the image followed by an inbound |
 | Crowd look-alikes | **Done** ([events.md](events.md)): weak candidates off the court, away from players and hoops, that stand still or are alone are dropped. Removes the crowd frames in video_4 (27.7 and 74.0 s); at 74.0 s #35's dribble is now hers | Look-alikes on players (red kit in video_3) |
-| End of video_3 | A probable change of possession at about 7.9 s (the shot clock resets) isn't detected | Reading the shot clock would confirm changes of possession |
+| End of video_3 | **Not a problem:** a misreading. The shot clock resets once, to 24 at 3.8 s, right after the detected steal by #8 (3.7 s), and then runs down normally. Sacramento keeps the ball to the end, as detected | Reading the shot clock would still confirm changes of possession in other clips |
 
 ## 7. Housekeeping
 
@@ -146,6 +146,6 @@ The items below are kept for reference.
 **Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Accuracy issues (section 6), starting with the end of video_3 (a change of possession the shot clock shows).
+1. Accuracy issues (section 6), starting with look-alikes of the ball on players (red kit in video_3).
 2. Speed (section 5), when clips get longer.
 3. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.
