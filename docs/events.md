@@ -11,6 +11,13 @@ Sections 2 and 3 of [stats_roadmap.md](stats_roadmap.md). The events come from t
 Events can only be as good as the ball track, so the ball tracker was rebuilt (`tracking/ball_tracker.py`):
 - **Several candidates per frame.** All ball boxes at confidence ≥ 0.1 are kept, up to 5 per frame, instead of the single most confident one. In video_2 the most confident box was often an orange bottle, and once the bottle was filtered out, nothing was left.
 - **Static objects removed, with camera motion compensated.** A candidate is static if something sits at the same spot in at least 15 of the 21 frames around it, after mapping between frames with the court homographies (`inv(H_f) @ H_g`). This holds for any still point, on the floor or not, because the broadcast camera pans and zooms from a fixed position. It removes the bottle, a ball lying out of bounds, and fixed spots in the crowd. A ball held by a player standing still is kept, because it's inside their box.
+- **Weak look-alikes in the crowd removed** (`remove_crowd_candidates`). A candidate goes if all of these hold:
+  - it's weak (confidence under 0.35)
+  - it's more than 1.5 m off the court, its image point mapped onto the floor
+  - it's away from every player on the court and from the hoops
+  - it's standing still (within 6 px of a candidate in the 2 frames on either side, the camera's motion taken out), or alone (nothing a moving ball could have come from or gone to)
+
+  Heads and yellow shirts in the stands were found at 0.18–0.30 for up to 5 frames while the real ball was hidden (video_4 at 27.7 and 74.0 s). The real ball off the court is either confident (0.5–0.85: a ball out of bounds, a rebound flying high) or moving: the weak frames of video_2's high pass from #23 to #12 stay. Without the motion check they went, and with them the passes #23 → #12 and #12 → #23.
 - **Best path through the candidates (Viterbi).** Each frame is one candidate or "no ball". The path score adds up:
   - `log(conf / 0.25)` per frame, so weak candidates cost
   - +0.5 near a player's box
@@ -125,7 +132,7 @@ Checked by eye, frame by frame, around every event and every change of holder:
 - **Baskets known only from the score graphic** don't change team possession, because when they went in isn't known.
 - **Out-of-bounds passes** aren't detected. The ball's court position can't be measured while it's in the air, and a pass that goes out without a catch leaves no holder change to detect.
 - **Unnumbered players:** events by unnumbered players count for that piece of a player (P labels); see [player_identity.md](player_identity.md).
-- **Crowd look-alikes:** while the real ball is undetected, the ball marker can sit on a spot in the crowd for a moment. Possession isn't affected.
+- **Look-alikes on players:** while the real ball is hidden, the marker can sit on a ball-coloured part of a player, such as Houston's red kit in video_3 at 2.6–3.3 s. It doesn't make a holder, because those detections are weak, but the marker is drawn there. One weak frame in the crowd is left in SportsMOT (at 17.3 s), because a candidate nearby could be a moving ball.
 - **Assists have one real example:** #35's handoff to #21 in video_4, 1.9 s before she released the jumper at 28.2 s. She dribbled in between, so a scorer might not give it. The rule only looks at the time, not at dribbles.
 - **Shot positions depend on identity:** in video_4 at 55–56 s the tracker's "#21" box moved to another player during the collision on the drive. The make is still credited to #21, through the inbound rule, but the chart places it where that other player was, near the arc instead of at the rim.
 

@@ -95,7 +95,7 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 | Teammates swapped when one number is a digit of the other | **Done** ([player_identity.md](player_identity.md), step 2): a long run of one digit is the teammate's number if a teammate wears it, or if the two-digit number is read on someone else meanwhile. Fixes Texas #21 and #1 in video_4 at 13.7 and 36 s | |
 | Loose-ball recoveries count as passes | **Done for balls in the air** ([ball_possession.md](ball_possession.md#a-ball-in-flight-isnt-held)): a "hold" that follows a projectile's path is the ball flying past. video_3's false steal by P8 and pass to #8 are now a steal by #8 | Balls that bounce or roll loose |
 | Out-of-bounds passes | Not detected | Needs the ball's height, which one camera doesn't give; possibly the ball leaving the court region in the image followed by an inbound |
-| Crowd look-alikes | The ball marker can sit on a spot in the crowd while the real ball is undetected | Penalise ball candidates far outside the court region |
+| Crowd look-alikes | **Done** ([events.md](events.md)): weak candidates off the court, away from players and hoops, that stand still or are alone are dropped. Removes the crowd frames in video_4 (27.7 and 74.0 s); at 74.0 s #35's dribble is now hers | Look-alikes on players (red kit in video_3) |
 | End of video_3 | A probable change of possession at about 7.9 s (the shot clock resets) isn't detected | Reading the shot clock would confirm changes of possession |
 
 ## 7. Housekeeping
@@ -146,6 +146,6 @@ The items below are kept for reference.
 **Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Accuracy issues (section 6), starting with crowd look-alikes for the ball.
+1. Accuracy issues (section 6), starting with the end of video_3 (a change of possession the shot clock shows).
 2. Speed (section 5), when clips get longer.
 3. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

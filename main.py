@@ -47,6 +47,9 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # the baseline, a ball lying out of bounds, a spot in the crowd; camera motion compensated with
     # the court homographies), pick the best path through the rest, then fill short gaps
     ball_candidates = ball_tracker.get_ball_candidates(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "ball_candidates.pkl"))
+    hoop_boxes = HoopDetector("models/model.pt").get_hoop_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "hoop_boxes.pkl"))
+    ball_candidates = ball_tracker.remove_crowd_candidates(ball_candidates, player_tracks, court_homographies, hoop_boxes,
+                                                             frame_width=video_frames[0].shape[1])
     ball_tracks = ball_tracker.select_ball(ball_tracker.remove_static_candidates(ball_candidates, player_tracks, court_homographies), player_tracks)
     ball_detected = [1 in frame for frame in ball_tracks]   # real detections, before gaps are filled
     ball_conf = [frame[1]["conf"] if 1 in frame else 0.0 for frame in ball_tracks]
@@ -140,7 +143,6 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # - "possessions" where the ball was mostly unseen, and fly-bys (the ball passing opponents'
     #   boxes), are dropped
     # - each holder's team comes from the player identity, not the jersey in that frame
-    hoop_boxes = HoopDetector("models/model.pt").get_hoop_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "hoop_boxes.pkl"))
     touches = [(f, pid) for f, pid in find_touches(ball_tracks, ball_detected, player_tracks, hoop_boxes)
                if not any(a <= f < b for a, b in flights)]          # nobody touches a ball in free flight
     pass_detector = PassDetector(fps)

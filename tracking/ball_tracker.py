@@ -136,6 +136,67 @@ class BallTracker:
             cleaned.append(kept)
         return cleaned
 
+    def remove_crowd_candidates(self, candidates, player_tracks, homographies, hoop_boxes, max_conf=0.35, off_court_m=1.5,
+                                player_margin=0.3, on_court_m=1.0, window=2, still_px=6.0, frame_width=1280):
+        """
+        Drop weak candidates in the crowd: below max_conf, more than off_court_m outside the court lines
+        (their image point mapped onto the floor), and away from every player on the court and from the
+        hoops, and standing still: within still_px (at 1280 px wide) of a candidate within `window`
+        frames, with the camera's motion taken out, or alone, with nothing a moving ball could have come
+        from or gone to in those frames (a one-off). Heads and yellow shirts in the stands are found at
+        0.18-0.30 for a few frames while the real ball is hidden. A ball flying high above the far
+        sideline is weak too, but it moves (video_2: #23's pass to #12).
+        Players count if their feet are within on_court_m of the court; bench and crowd don't.
+        """
+        from court_keypoints import COURT_LENGTH, COURT_WIDTH, image_to_court
+
+        def outside(xy):
+            return max(-xy[0], xy[0] - COURT_LENGTH, -xy[1], xy[1] - COURT_WIDTH)
+
+        centers = [np.array([self._center(c) for c in frame]).reshape(-1, 2) for frame in candidates]
+
+        def still(f, center, scale):
+            """Standing still (another candidate close by within window frames), or alone (none within reach of a moving ball)."""
+            alone = True
+            for g in range(max(0, f - window), min(len(candidates), f + window + 1)):
+                if g == f or not len(centers[g]):
+                    continue
+                pts = centers[g]
+                if homographies[g] is not None:
+                    pts = cv2.perspectiveTransform(pts.astype(np.float32).reshape(-1, 1, 2),
+                                                   np.linalg.inv(homographies[f]) @ homographies[g]).reshape(-1, 2)
+                d = np.min(np.linalg.norm(pts - center, axis=1))
+                if d <= still_px * scale:
+                    return True
+                alone = alone and d > self.max_distance_per_frame * abs(g - f)
+            return alone
+
+        scale = frame_width / 1280
+        cleaned = []
+        for f, frame in enumerate(candidates):
+            H = homographies[f]
+            if H is None or not frame:
+                cleaned.append(frame)
+                continue
+            players = []
+            for p in player_tracks[f].values():
+                x1, y1, x2, y2 = p["bbox"]
+                if outside(image_to_court(H, [((x1 + x2) / 2, y2)])[0]) <= on_court_m:
+                    m = player_margin * (y2 - y1)
+                    players.append((x1 - m, y1 - m, x2 + m, y2))
+            hoops = [(x1 - 2 * (x2 - x1), y1 - 3 * (y2 - y1), x2 + 2 * (x2 - x1), y2 + 2 * (y2 - y1))
+                     for x1, y1, x2, y2, *_ in hoop_boxes[f]]
+            kept = []
+            for c in frame:
+                cx, cy = self._center(c)
+                near = any(a <= cx <= b and top <= cy <= bottom for a, top, b, bottom in players + hoops)
+                if (c[4] < max_conf and not near and outside(image_to_court(H, [(cx, cy)])[0]) > off_court_m
+                        and still(f, np.array([cx, cy]), scale)):
+                    continue
+                kept.append(c)
+            cleaned.append(kept)
+        return cleaned
+
     def select_ball(self, candidates, player_tracks, none_conf=0.25, follow_bonus=0.7, switch_penalty=0.5,
                     player_bonus=0.5, player_margin=0.15, max_skip=3, skip_cost=0.1):
         """
