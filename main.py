@@ -9,7 +9,7 @@ from tracking import HoopDetector, PlayerTracker, BallTracker, RefereeDetector, 
 from drawers import EventsDrawer, PlayerTracksDrawer, BallTracksDrawer, RefereeTracksDrawer, SpeedAndDistanceDrawer, MinimapDrawer, positions_by_frame, PossessionDrawer
 from team_assigner import TeamAssigner
 from speed_and_distance import SpeedAndDistanceEstimator
-from ball_possession import BallPossessionDetector, find_hidden_carries, join_hidden_carries
+from ball_possession import BallPossessionDetector, find_flights, find_hidden_carries, join_hidden_carries
 from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, print_stats, write_stats_csv
 from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame, spacing_by_frame
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
@@ -115,6 +115,11 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
         holders, player_tracks, players, player_assignment = join_hidden_carries(carries, holders, player_tracks, players, player_assignment)
         player_teams = {pid: info["team"] for pid, info in players.items()}
     labels = player_labels(players)
+    # A "hold" in which the ball just flies past the player isn't one (ball_possession/flight.py)
+    flights = find_flights(holders, ball_tracks, ball_detected, player_tracks, court_homographies, fps)
+    for a, b in flights:
+        print(f"Not a hold by {labels[holders[a]]}: the ball in flight ({a / fps:.1f}-{b / fps:.1f} s)")
+        holders[a:b] = [None] * (b - a)
     # Saved for scoring against ground truth (training/eval_sportsmot.py); not read back by the pipeline
     save_stub(os.path.join(stub_dir, "player_tracks_identified.pkl"), {"tracks": player_tracks, "players": players})
     print_identities(players, labels, player_tracks, fps)
@@ -136,7 +141,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     #   boxes), are dropped
     # - each holder's team comes from the player identity, not the jersey in that frame
     hoop_boxes = HoopDetector("models/model.pt").get_hoop_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "hoop_boxes.pkl"))
-    touches = find_touches(ball_tracks, ball_detected, player_tracks, hoop_boxes)
+    touches = [(f, pid) for f, pid in find_touches(ball_tracks, ball_detected, player_tracks, hoop_boxes)
+               if not any(a <= f < b for a, b in flights)]          # nobody touches a ball in free flight
     pass_detector = PassDetector(fps)
     raw_holders = holders
     stretches = pass_detector.holder_stretches(raw_holders, player_teams, player_positions, touches, ball_conf)
@@ -164,7 +170,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # After a basket the ball is the other team's, and dead until they inbound it (events/dead_ball.py)
     dead = dead_balls(shots, stretches, player_positions, fps)
     shots = drop_inbound_shots(shots, dead)
-    events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf, dead),
+    events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf, dead, flights),
                     key=event_frame)
     find_assists(events, fps)          # a pass that leads directly to a made basket
 

@@ -167,7 +167,7 @@ class PassDetector:
                 return later["start"] - stretches[k]["start"]
         return None                          # kept to the end of the clip: can't tell how long
 
-    def detect(self, holders, player_teams, positions, shots=(), touches=(), player_tracks=None, ball_conf=None, dead=()):
+    def detect(self, holders, player_teams, positions, shots=(), touches=(), player_tracks=None, ball_conf=None, dead=(), flights=()):
         """
         holders:      per frame the player ID holding the ball, or None (BallPossessionDetector.detect)
         player_teams: {player ID: team}, from the player identities (jersey_numbers.PlayerIdentifier).
@@ -180,6 +180,8 @@ class PassDetector:
         touches:      quick catch-and-pass touches (find_touches)
         player_tracks: per frame boxes, to skip "passes" between two tracks on one player
         dead:         from each basket to the inbound (dead_balls): exchanges then aren't events
+        flights:      (start, end) frames where the ball was seen in free flight (find_flights): they
+                      don't count towards max_gap, since the ball wasn't lost
 
         There is no ball-speed check: holder stretches start and end at the possession smoothing's
         boundaries, accurate to a few frames, so a real short pass often has no gap at all (video_3:
@@ -200,7 +202,8 @@ class PassDetector:
         ignore = {k for e in shots if e["type"] == "shot" for k in e.get("ignore", [])}
         stretches = [st for st in stretches if (st["holder"], st["start"]) not in ignore]
         for k, (a, b) in enumerate(zip(stretches, stretches[1:])):
-            if a["holder"] == b["holder"] or b["start"] - a["end"] > self.max_gap:
+            in_flight = sum(max(0, min(e, b["start"]) - max(s, a["end"])) for s, e in flights)
+            if a["holder"] == b["holder"] or b["start"] - a["end"] - in_flight > self.max_gap:
                 continue
             if any(a["start"] <= f <= b["start"] for f in shot_frames):
                 continue

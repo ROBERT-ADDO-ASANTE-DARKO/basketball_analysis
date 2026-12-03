@@ -84,3 +84,18 @@ A and B become one player, who holds the ball from before the occlusion until it
 **Results:** it applies once in the ten test stretches, to this drive. The steal, the pass and #1's shot are gone, and the 14.3 s shot is #22's. Nothing else changes, and the SportsMOT scores are the same.
 
 **Limitations:** if the handler isn't tracked again, or comes out without the ball, the touches still go to the defenders. A real steal followed by the ball going straight back to a teammate who has just come into view, all within 1.5 s, would be missed.
+
+## A ball in flight isn't held
+
+The holder is the player nearest the ball, so a ball in the air belongs to whoever it flies past. In video_3 at 2.0–2.6 s, Houston's #12 tips the ball back towards Harden. It flies over P8's head, and Sacramento's #8 gets there first. That came out as a steal by P8 and a pass from P8 to #8.
+
+A ball in someone's hands doesn't follow a projectile's path. `ball_possession/flight.py` takes the camera's motion out of the ball's path over each hold of 0.3–1.2 s, and fits a constant speed sideways and a constant acceleration downwards. In units of the median player height, the hold is a flight if:
+- the fit is off by at most 0.03 (RMS), over at least 8 real detections
+- the acceleration is 3–8 per s² (gravity is about 5 for a 2 m player)
+- the ball moves at least 0.3 up or down, so the acceleration can be told at all
+
+The hold is removed, and so are quick touches inside it. The time the ball was seen in flight doesn't count towards the 1.5 s limit between two holders, so the turnover goes to whoever picks the ball up.
+
+**Results:** of about 50 short holds in the ten test stretches, only P8's is a flight: off by 0.012, at 5.6 per s². The other holds with that much movement either fit worse (0.05 or more) or speed up upwards, as a ball does in hands that lift it. video_3 now has a turnover by #12, stolen by #8, and nothing else changes.
+
+**Limitations:** it needs the ball clearly detected for most of the flight. A ball that bounces on the floor between two players doesn't follow one arc, so a loose ball rolling or bouncing to a teammate can still count as a pass.
