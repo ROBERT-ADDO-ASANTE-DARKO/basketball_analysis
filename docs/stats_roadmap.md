@@ -92,7 +92,7 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 | Team possession after a make | **Done** ([events.md](events.md#from-a-basket-to-the-inbound)): it changes when the ball goes in, and nothing counts as a pass, steal or shot until the inbound. Removes 2 false steals, 3 false passes and a false shot in video_4 | Detect a stolen inbound pass (video_4 at about 71 s) |
 | Mirrored court mapping | **Done** ([court_filter.md](court_filter.md#reading-doubtful-frames-flipped)): doubtful frames are also read flipped, and the version that fits the clip is kept. Fixes the left end of video_4, and improves video_3 and SportsMOT | Retrain the keypoint model on more courts, so it knows both ends |
 | Ball handler hidden on a drive | **Done** ([ball_possession.md](ball_possession.md#a-ball-handler-hidden-behind-an-opponent)): a handler lost behind an opponent who comes out again with the ball is one player who kept it. Fixes video_4 at 13–14 s | A team shoots at one basket per half: a shot at the wrong one has the wrong team |
-| Teammates swapped when one number is a digit of the other | video_4 from 13.9 s: the boxes of Texas #21 and #1 swap. 93 sure readings of "1" don't split the #21 track, because "1" counts as a partial view of "21" | Long runs of only the one digit, when a teammate wears that number, are the teammate |
+| Teammates swapped when one number is a digit of the other | **Done** ([player_identity.md](player_identity.md), step 2): a long run of one digit is the teammate's number if a teammate wears it, or if the two-digit number is read on someone else meanwhile. Fixes Texas #21 and #1 in video_4 at 13.7 and 36 s | |
 | Loose-ball recoveries count as passes | video_3: P8 knocked the ball loose and #8 collected it | Require the ball to fly (no long low bounce) between passer and receiver |
 | Out-of-bounds passes | Not detected | Needs the ball's height, which one camera doesn't give; possibly the ball leaving the court region in the image followed by an inbound |
 | Crowd look-alikes | The ball marker can sit on a spot in the crowd while the real ball is undetected | Penalise ball candidates far outside the court region |
@@ -146,6 +146,6 @@ The items below are kept for reference.
 **Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
 
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Accuracy issues (section 6), starting with teammates swapped when one number is a digit of the other.
+1. Accuracy issues (section 6), starting with loose-ball recoveries that count as passes.
 2. Speed (section 5), when clips get longer.
 3. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.

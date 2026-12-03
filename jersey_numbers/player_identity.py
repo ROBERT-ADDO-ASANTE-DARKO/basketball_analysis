@@ -147,7 +147,8 @@ def _segment_numbers(reads, penalty):
 class PlayerIdentifier:
     def __init__(self, fps, min_conf=0.7, team_window_s=0.5, min_team_run_s=0.5, max_occlusion_s=1.0,
                  crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2,
-                 join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5, handover_s=0.25):
+                 join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5, handover_s=0.25,
+                 min_digit_run=10, min_teammate_reads=20):
         self.fps = fps
         self.join_gap = join_gap_s * fps              # longest gap between two pieces that are joined
         self.join_base_m = join_base_m                # distance allowed across a join: base + speed x gap
@@ -155,6 +156,8 @@ class PlayerIdentifier:
         self.join_edge_frames = join_edge_frames      # frames at each end of a join whose position is compared
         self.join_jersey = max(1, int(round(join_jersey_s * fps)))   # frames at each end whose jersey is checked
         self.handover = int(round(handover_s * fps))  # longest overlap when one box takes over a player from another
+        self.min_digit_run = min_digit_run            # one-digit readings in a row that can be a teammate's number
+        self.min_teammate_reads = min_teammate_reads  # readings that make a one-digit number a teammate's
         self.min_conf = min_conf                                  # readings below this are ignored
         self.team_window = max(1, int(round(team_window_s * fps))) | 1   # odd, centered
         self.min_team_run = max(1, int(round(min_team_run_s * fps)))
@@ -311,31 +314,132 @@ class PlayerIdentifier:
             for tid in players:
                 frames_of[tid].append(frame_num)
 
-        pieces = []
+        spans = []                                    # (track, team, frames, confident readings)
         for tid, frames in frames_of.items():
             numbers = [readings[f][tid][0] if tid in readings[f] and readings[f][tid][1] >= self.min_conf else None for f in frames]
             teams = self._track_teams([torso_teams[f].get(tid) for f in frames], [crop_teams[f].get(tid) for f in frames], numbers)
             for team, start, end in _runs(teams):
                 span = frames[start:end]
-                reads = [(f, readings[f][tid][0]) for f in span
-                         if tid in readings[f] and readings[f][tid][1] >= self.min_conf]
-                if len(reads) < 2:
-                    pieces.append(self._piece(tid, span, team, reads))
+                spans.append((tid, team, span, [(f, readings[f][tid][0]) for f in span
+                                                if tid in readings[f] and readings[f][tid][1] >= self.min_conf]))
+
+        pieces, swapped = [], []
+        for k, (tid, team, span, reads) in enumerate(spans):
+            if len(reads) < 2:
+                pieces.append(self._piece(tid, span, team, reads))
+                continue
+            # Split at changes of number: the boundary goes halfway between the last reading of
+            # one number and the first of the next, or where the box meets the teammate's it swapped with
+            marked, mates = self._mark_teammate_digits(spans, k)
+            segments = []                             # a marked run is always a piece of its own
+            for _, start, end in _runs([text if text.endswith("!") else None for _, text in marked]):
+                segments += [(text, start + a, start + b) for text, a, b in _segment_numbers(reads[start:end], self.split_penalty)]
+            cut, first_piece = 0, len(pieces)
+            for n, (_, first, last) in enumerate(segments):
+                if n + 1 < len(segments):
+                    after = segments[n + 1][1]
+                    swap = marked[last][1].endswith("!") or marked[after][1].endswith("!")
+                    if swap:
+                        # Not an opponent's number passing in front, in their color (video_4 at 35.5 s: red #22)
+                        own = [i for i, (f, _) in enumerate(reads) if crop_teams[f].get(tid, team) == team]
+                        last = max([i for i in own if first <= i <= last], default=last)
+                        after = min([i for i in own if after <= i <= segments[n + 1][2]], default=after)
+                    boundary = self._swap_frame(player_tracks, tid, mates if swap else (), reads[last][0], reads[after][0])
+                    end_idx = next(i for i, f in enumerate(span) if f >= boundary)
+                else:
+                    end_idx = len(span)
+                sub = span[cut:end_idx]
+                pieces.append(self._piece(tid, sub, team, [r for r in reads if sub[0] <= r[0] <= sub[-1]]))
+                cut = end_idx
+            if marked != reads and len(segments) > 1:
+                swapped += pieces[first_piece:]
+        return self._cut_swap_partners(pieces, swapped, readings)
+
+    def _mark_teammate_digits(self, spans, k):
+        """
+        (readings, teammates' tracks they point to) of span k, with one-digit readings that are a teammate's own number marked ("1" -> "1!"),
+        so that they don't pass for a partial view of the span's two-digit number.
+
+        On #21's track, "1" is usually #21 seen side-on. But in video_4 the boxes of Texas #21 and #1
+        swap at 13.7 s, and 93 sure "1"s in a row stayed #21. At least min_digit_run readings in a row
+        are the teammate's if either
+        - a teammate's track reads that digit at least min_teammate_reads times, and never at the same
+          time as this run (after a swap they stop)
+        - the two-digit number itself is read on a teammate's track during the run
+        """
+        _, team, _, reads = spans[k]
+        mates = [(tid, r) for i, (tid, t, _, r) in enumerate(spans) if i != k and t == team and tid != spans[k][0]]
+        partners = set()
+        counts = Counter(text for _, text in reads)
+        out = list(reads)
+        for text, start, end in _runs([text for _, text in reads]):
+            whole = [n for n in counts if len(n) == 2 and text in n and counts[n] >= self.min_number_reads]
+            if len(text) != 1 or end - start < self.min_digit_run or not whole:
+                continue
+            a, b = reads[start][0], reads[end - 1][0]
+            worn = {tid for tid, r in mates if sum(x == text for _, x in r) >= self.min_teammate_reads
+                    and not any(len(x) == 2 and text in x for _, x in r)
+                    and not any(x == text and a <= f <= b for f, x in r)}
+            elsewhere = {tid for tid, r in mates if sum(x in whole and a <= f <= b for f, x in r) >= self.min_number_reads}
+            if worn or elsewhere:
+                out[start:end] = [(f, x + "!") for f, x in reads[start:end]]
+                partners |= worn | elsewhere
+        return out, partners
+
+    @staticmethod
+    def _swap_frame(player_tracks, tid, mates, last, first):
+        """
+        Where track tid changes player between its readings at frames last and first. For a swap with a
+        teammate (mates, their tracks): where the box is lost for at least 3 frames, else where it's
+        closest to a teammate's, since boxes swap when players meet. Otherwise halfway.
+        """
+        best, missing = None, 0
+        for f in range(last + 1, first + 1) if mates else ():
+            if tid in player_tracks[f]:
+                if missing >= 3:
+                    return f
+                missing = 0
+            else:
+                missing += 1
+        for f in range(last + 1, first + 1):
+            for mate in mates:
+                if tid in player_tracks[f] and mate in player_tracks[f]:
+                    (x1, y1, x2, y2), (u1, v1, u2, v2) = player_tracks[f][tid]["bbox"], player_tracks[f][mate]["bbox"]
+                    d = math.hypot((x1 + x2 - u1 - u2) / 2, (y1 + y2 - v1 - v2) / 2) / max(y2 - y1, 1.0)
+                    if best is None or d < best[0]:
+                        best = (d, f)
+        return best[1] if best is not None and best[0] < 1.0 else (last + first + 1) // 2
+
+    def _cut_swap_partners(self, pieces, swapped, readings):
+        """
+        Two boxes swap together. Where a track split by _mark_teammate_digits starts (or stops) showing
+        a number, the teammate's piece that showed it until then (or from then on) is cut as well.
+        """
+        out = list(pieces)
+        for a in swapped:
+            if a["number"] is None:
+                continue
+            for q in list(out):
+                if q["track"] == a["track"] or (q["team"], q["number"]) != (a["team"], a["number"]):
                     continue
-                # Split at changes of number: the boundary goes halfway between the last reading of
-                # one number and the first of the next
-                segments = _segment_numbers(reads, self.split_penalty)
-                cut = 0
-                for k, (_, first, last) in enumerate(segments):
-                    if k + 1 < len(segments):
-                        boundary = (reads[last][0] + reads[segments[k + 1][1]][0] + 1) // 2
-                        end_idx = next(i for i, f in enumerate(span) if f >= boundary)
-                    else:
-                        end_idx = len(span)
-                    sub = span[cut:end_idx]
-                    pieces.append(self._piece(tid, sub, team, [r for r in reads if sub[0] <= r[0] <= sub[-1]]))
-                    cut = end_idx
-        return pieces
+                if len(set(q["frames"]) & set(a["frames"])) <= self.max_overlap_frames:
+                    continue
+                reads = [(f, readings[f][q["track"]][0]) for f in q["frames"]
+                         if q["track"] in readings[f] and readings[f][q["track"]][1] >= self.min_conf]
+                shown = [f for f, text in reads if text in a["number"]] if len(a["number"]) == 1 else                         [f for f, text in reads if text == a["number"]]
+                if not shown:
+                    continue
+                if max(shown) <= a["frames"][0]:
+                    cut = a["frames"][0]
+                elif min(shown) >= a["frames"][-1]:
+                    cut = a["frames"][-1] + 1
+                else:
+                    continue
+                parts = [[f for f in q["frames"] if f < cut], [f for f in q["frames"] if f >= cut]]
+                if all(parts):
+                    out.remove(q)
+                    out += [self._piece(q["track"], part, q["team"], [r for r in reads if part[0] <= r[0] <= part[-1]]) for part in parts]
+        return out
 
     def _piece(self, tid, frames, team, reads):
         counts = Counter(text for _, text in reads)

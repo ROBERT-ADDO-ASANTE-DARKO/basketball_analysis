@@ -57,6 +57,14 @@ An earlier attempt at splitting on jersey color alone was rejected (see [team_as
 
 **Number changes within a team.** The confident readings of each team run are segmented by a small dynamic program. Each segment costs 10 plus one per reading that disagrees with its number, and the cheapest segmentation wins. The penalty is high on purpose: misreadings can be confident and sustained. In video_3, white #18 is read as "11" (up to 0.93 confidence) and then "12" for about 1.5 s while blurred, and a low penalty split him into three players. A same-team swap therefore needs a long, consistent run of the new number to be split.
 
+**A teammate wearing one of the digits.** A "1" on #21's track is usually #21 seen side-on, so it doesn't split the track (step 3). But in video_4 the boxes of Texas #21 and #1 swap at 13.7 s, and 93 sure readings of "1" in a row stayed #21. At least 10 one-digit readings in a row are the teammate's own number if either:
+- a teammate's track reads that digit at least 20 times, never as part of a two-digit number and never at the same time as this run
+- the two-digit number is being read on a teammate's track during the run
+
+Such a run becomes a piece of its own (`_mark_teammate_digits`), and the teammate's track is cut at the same moment, because two boxes swap together (`_cut_swap_partners`). The cut goes where the box is lost for at least 3 frames, otherwise where the two boxes are closest. The search runs between the last reading of one number and the first of the other, skipping numbers in the other team's colour (a red #22 passing in front at 35.5 s). Real side views stay with the two-digit number: in the test clips they run to 19 readings, with neither sign.
+
+This fixes both swaps of #21 and #1 in video_4 (13.7 s and 36 s) and changes nothing in the other clips. After the second one, #1 is an unnumbered player for the last 0.9 s of the shot: her number isn't read again, and step 5 doesn't join the piece.
+
 ### 3. Label each piece
 
 A piece is a stretch of one track showing one person. Its team is the team of its run. Its number is the best-supported confident reading, if that has at least 3 readings and at least half of the piece's readings.
