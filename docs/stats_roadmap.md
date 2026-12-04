@@ -138,7 +138,7 @@ The items below are kept for reference.
 | Item | Notes |
 |---|---|
 | Run one clip from each of the other three games | `v_00HRwkvvjtQ_c001` (46.5 s), `v_BgwzTUxJaeU_c014` (40 s), `v_4r8QL_wglzQ_c001` (35.4 s); about 2–2.5 h on CPU. Shows whether the ball problem is FIBA-specific and gives tracking scores across games. |
-| Ball detector for other balls | If the ball problem is FIBA-specific (or general on wide views), fine-tune the detector's Ball class on more varied footage: FIBA and college balls, smaller balls in wide views. SportsMOT has no ball boxes, so the labels would come from elsewhere (Roboflow ball datasets) or from hand-labelling SportsMOT frames. |
+| Ball detector for other balls | **Prepared** (`training/train_ball_detector.ipynb`): a separate one-class Ball detector at 1280, from about 2,600 images: Roboflow "FIBA Basketball" v9 and "Basketball Broadcast" v17 (both CC BY 4.0), the Ball boxes of Basketball-Players-17, and the hand-corrected video_1/video_2 frames. `model.pt`'s ball mAP50 is 0.80 on its own test images, 0.44 on the video_1/video_2 frames, and it misses the FIBA ball in SportsMOT most of the time. A held-out test set of 200 frames (video_4 and four SportsMOT games) is pre-labelled and needs correcting by hand. Next: train on Modal, then score |
 | Join unnumbered pieces across long gaps | Short gaps are done (section 6). Longer gaps need appearance features. |
 | The remaining 11 clips | Only if the scores above are worth it; about 7 h on CPU. |
 

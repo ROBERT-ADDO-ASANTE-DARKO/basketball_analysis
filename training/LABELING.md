@@ -52,3 +52,29 @@ Regenerate the frames with:
 ```
 python training/extract_test_frames.py input_videos/video_3.mp4 --frames 13-29:2
 ```
+
+# Ball test frames
+
+`training/datasets/ball_test_v1/` holds 200 frames for scoring the ball detector (`training/train_ball_detector.ipynb`, section 7). None of them is in the training set:
+- 100 from `video_4`, spread over its live shots
+- 25 from each of four SportsMOT games: `v_5ekaksddqrc_c003`, `v_00HRwkvvjtQ_c001`, `v_BgwzTUxJaeU_c014`, `v_4r8QL_wglzQ_c001`
+
+Regenerate the folder with `python training/extract_ball_test_frames.py`. It needs `input_videos/video_4.mp4` and the SportsMOT videos in `D:/sportsmot/videos/`.
+
+Each frame is pre-labelled by `models/model.pt` at 1280 px, confidence ≥ 0.25: every `Ball` box it found. 108 frames have at least one box. The pre-labels come from the model being tested, so **every frame needs checking, including those with no box**.
+
+## In Roboflow
+
+Upload the folder to a new private project with one class, `Ball` (Object Detection). Roboflow reads `images/` and `labels/` as a YOLO dataset. Then open the batch in Roboflow Annotate.
+
+## Rules
+
+- **Box the real ball whenever any of it is visible:** in hands, partly hidden behind an arm or a body, in the air, in the net, or out of bounds. Draw the box tight around the visible part of the ball.
+- **Delete every box that isn't the real ball:** red or orange kit, shoes, arms, heads, bottles, spots in the crowd. These are exactly the mistakes being measured.
+- **One ball per frame.** A second ball in view, such as a warm-up ball, gets no box.
+- **No ball visible:** leave the frame with no boxes. Don't delete the frame: it tests for false boxes.
+- **Don't guess:** if you can't tell where the ball is, leave it unboxed, and add the frame's name to a list so it can be left out of scoring.
+
+## When you're done
+
+Generate a version with **no augmentations, no resizing and every image in one split**, then export it in YOLO format into `training/datasets/ball_test_v1_labelled/`. Roboflow renames the files (adding `_jpg.rf.<hash>`), which is fine: point the notebook's last cell at the export's split folder, the one holding `images/` and `labels/`.
