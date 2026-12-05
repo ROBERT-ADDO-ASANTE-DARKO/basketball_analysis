@@ -78,3 +78,17 @@ Upload the folder to a new private project with one class, `Ball` (Object Detect
 ## When you're done
 
 Generate a version with **no augmentations, no resizing and every image in one split**, then export it in YOLO format into `training/datasets/ball_test_v1_labelled/`. Roboflow renames the files (adding `_jpg.rf.<hash>`), which is fine: point the notebook's last cell at the export's split folder, the one holding `images/` and `labels/`.
+
+# Ball look-alike frames (training)
+
+`training/datasets/ball_lookalikes_v1/` holds 200 frames where the first ball detector boxed something else: heads, caps, rims, red kit, people in the crowd. They go into the **training** set, so the model learns that these aren't balls. They come from NBA playoff games (Roboflow "Basketball Court Detection 2" v12, CC BY 4.0) and video_1 to video_3. None is from a test game (video_4 and the SportsMOT clips). `training/mine_ball_lookalikes.py` ran both detectors over the footage to find them.
+
+**Pre-labels:** 146 frames have one box, on what looked like the real ball in a zoomed crop. The other 54 have none, because no detection was clearly the ball. The look-alikes themselves get no box: anything unboxed is taught as "not a ball".
+
+**Rules:** the same as for the test frames, above, and two matter more here:
+- **Every visible ball needs a box.** An unboxed real ball teaches the model to ignore balls. If you think a ball is in view but can't tell where, delete the frame.
+- **No ball visible:** use **Mark Null**, and keep the frame. Roboflow leaves unmarked empty frames out of the version.
+
+Generate a version with no augmentations, no resizing and every image in one split.
+
+**Done (version 1):** 196 frames, 160 with a ball. `training/build_ball_dataset.py` leaves out 8 of the 36 marked empty, because a ball is at least partly in view (`LOOKALIKES_SKIP`).

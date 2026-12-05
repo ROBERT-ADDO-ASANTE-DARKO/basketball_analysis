@@ -7,7 +7,7 @@ connection. Deploy with:
 Data lives in the "basketball-ball" Volume, mounted at /data:
     /data/model.pt          the current detector, whose weights the new one starts from
     /data/ball_v1/          the training set (training/build_ball_dataset.py)
-    /data/runs/ball/        training output
+    /data/runs/ball_2/      training output (the first run's is in /data/runs/ball/)
 """
 import modal
 
@@ -19,7 +19,8 @@ image = (
 app = modal.App("basketball-ball", image=image)
 vol = modal.Volume.from_name("basketball-ball", create_if_missing=True)
 GPU = "L4"
-RUN_DIR = "/data/runs/ball"
+RUN_NAME = "ball_2"                  # a new name per round, so earlier runs are kept
+RUN_DIR = f"/data/runs/{RUN_NAME}"
 
 
 def train_args(data, epochs, patience, batch, imgsz, project, name, workers=8):
@@ -47,7 +48,7 @@ def train(epochs: int = 80, patience: int = 20, batch: int = 8, imgsz: int = 128
         model, args = YOLO(last), {"resume": True}
     else:
         model = YOLO("/data/model.pt")
-        args = train_args("/data/ball_v1/data_modal.yaml", epochs, patience, batch, imgsz, "/data/runs", "ball")
+        args = train_args("/data/ball_v1/data_modal.yaml", epochs, patience, batch, imgsz, "/data/runs", RUN_NAME)
     # Commit after every epoch so progress (results.csv, last.pt) is visible from the notebook and
     # survives if the container stops
     model.add_callback("on_fit_epoch_end", lambda trainer: vol.commit())
