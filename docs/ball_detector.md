@@ -47,6 +47,8 @@ Validation is split by source (whole blocks of frames, videos or match-ups), so 
 
 **The whole pipeline on video_4** (`--shots`, 98 labelled frames in live shots), the ball it kept: `model.pt` 63 right, 7 wrong, 26 none; round 2 64 right, 14 wrong, 18 none. The candidate filters don't remove sleeve boxes, which move with the players like a carried ball. With round 2, video_4's checked events ([events.md](events.md#results)) get worse: #21's make at 1.0 s becomes a miss and a rebound, #22's miss at 14.3 s a make, the 16.3 s basket goes to the wrong team, and the pass #1 → #35 becomes a steal. With `model.pt` they all match.
 
+**The whole pipeline on four SportsMOT clips** (one from each game, `--ball broadcast`, [stats_roadmap.md](stats_roadmap.md#8-testing-on-longer-footage-sportsmot)), the ball it kept on the 77 test frames: 60 right, 5 wrong, 12 none. The candidate filters and gap filling add to the detector's 54 right top boxes. On the FIBA Women's World Cup clip, the ball is now detected confidently (≥ 0.3) in 81% of frames (`model.pt` 26%), and a player holds it for 23.6 of 48.6 s (about 10 before).
+
 ## Not solved
 
 - **Sleeves:** round 2 still takes Ohio State's rounded red sleeves for the ball. NBA jerseys are sleeveless, so the NBA frames only partly helped. Frames from college women's games with sleeves, labelled the same way, are the next step.

@@ -117,27 +117,50 @@ The items below are kept for reference.
 
 ## 8. Testing on longer footage (SportsMOT)
 
-**Status: set up; 1 of 15 clips run.** Paused while we work on the existing clips.
+**Status: 4 of 15 clips run, one from each game.** Paused while we work on the existing clips.
 
 **Data.** SportsMOT's validation split (MCG-NJU, ICCV 2023, CC BY-NC 4.0) has 15 basketball clips of 20–49 s (8.4 min in all), at 720p and 25 fps. They come from 4 broadcast games and contain no shot changes. Every player is boxed and keeps one ground-truth ID for the whole clip.
 - `training/sportsmot_to_video.py` turns the clips into videos at `D:/sportsmot/videos/`, kept outside OneDrive because the 15 clips take 729 MB. It saves the ground truth to `training/datasets/sportsmot_gt/`.
 - `training/eval_sportsmot.py` scores tracking against the ground truth (MOTA, IDF1, HOTA, ID switches). It scores both the raw tracker and the identified players, which `main.py` saves as `stubs/<clip>/player_tracks_identified.pkl`.
 
-**First clip:** `v_5ekaksddqrc_c003`, 48.6 s from the 2018 FIBA Women's World Cup, Australia vs USA.
+**Clips,** all run with `--ball broadcast` (the one-class ball detector, [ball_detector.md](ball_detector.md)):
 
-| Area | Result |
-|---|---|
-| Player detection | Recall 91%, precision 98.7%, MOTA 0.89. |
-| Identity | The raw tracker uses 29 IDs for the 10 players (IDF1 0.47, HOTA 0.47). After the identity step: IDF1 0.66, HOTA 0.59, 33 IDs. With pieces joined by position and time: IDF1 **0.68**, HOTA 0.61, 26 IDs. 9 players numbered. |
-| Ball | Confidently detected (≥ 0.3) in only 26% of frames, against 59–95% in the other test clips. The FIBA ball, two-tone and about 10 px across in this wide view, is often missed even when clearly visible. |
-| Possession and events | Unreliable because of the ball: holders in only about 10 of 48 s. |
-| Speed | 44 min for 1,215 frames (about 2.2 s per frame). |
+| Clip | Game | League | Length | Time on CPU |
+|---|---|---|---|---|
+| `v_5ekaksddqrc_c003` | 2018 FIBA Women's World Cup, Australia vs USA | `fiba` | 48.6 s | 44 min (first run) |
+| `v_00HRwkvvjtQ_c001` | NCAA men's, Kentucky vs Wichita State | `ncaa` | 46.5 s | 56 min |
+| `v_BgwzTUxJaeU_c014` | FIBA, USA vs Russia in Istanbul | `fiba` | 40.0 s | 45 min |
+| `v_4r8QL_wglzQ_c001` | FIBA Asia 2015 | `fiba` | 35.4 s | 40 min |
+
+**Tracking,** identified players (raw tracker in brackets):
+
+| Clip | MOTA | IDF1 | HOTA | ID switches | IDs for 10 players |
+|---|---|---|---|---|---|
+| c003 (Women's World Cup) | 0.89 | 0.68 (0.47) | 0.60 (0.47) | 80 | 25 (29) |
+| NCAA | 0.90 | 0.82 (0.48) | 0.68 (0.45) | 73 | 22 (29) |
+| FIBA Asia | 0.92 | 0.80 (0.61) | 0.68 (0.55) | 52 | 27 (26) |
+| USA vs Russia | 0.87 | 0.66 (0.39) | 0.55 (0.36) | 124 | 29 (35) |
+| **All** | **0.89** | **0.74 (0.49)** | **0.63 (0.46)** | 329 | |
+
+Detection holds up across games: recall 89–94%, precision about 98.5%. Identity varies more, and every clip still splits its 10 players into 22–29 IDs.
+
+**Ball,** on the hand-labelled test frames (`training/datasets/ball_test_v1`), the ball the pipeline kept:
+
+| Clip | Right / wrong / none | Frames with a ball | A player holds it |
+|---|---|---|---|
+| c003 | 12 / 3 / 4 | 75% | 23.6 of 48.6 s |
+| NCAA | 15 / 1 / 1 | 72% | 35.2 of 46.5 s |
+| USA vs Russia | 14 / 1 / 3 | 76% | 29.5 of 40.0 s |
+| FIBA Asia | 19 / 0 / 4 | 79% | 24.3 of 35.4 s |
+| **All** | **60 / 5 / 12 (of 77)** | | |
+
+With `model.pt`, c003's ball was detected confidently (≥ 0.3) in only 26% of frames (now 81%), and a player held it for about 10 of 48 s, so possession and events were unreliable. The FIBA ball, two-tone and about 10 px across in these wide views, was often missed even when clearly visible.
 
 **Pending:**
 
 | Item | Notes |
 |---|---|
-| Run one clip from each of the other three games | `v_00HRwkvvjtQ_c001` (46.5 s), `v_BgwzTUxJaeU_c014` (40 s), `v_4r8QL_wglzQ_c001` (35.4 s); about 2–2.5 h on CPU. Shows whether the ball problem is FIBA-specific and gives tracking scores across games. |
+| Check the events by eye | Possession and events now have a ball to work from, but haven't been checked against the video. c003 has the most wrong balls; USA vs Russia the weakest tracking. |
 | Ball detector for other balls | **Done** ([ball_detector.md](ball_detector.md)): a one-class Ball detector at 1280 px, `--ball broadcast`, for NBA, FIBA and SportsMOT footage. On held-out NBA match-ups its AP50 is 0.94 (`model.pt` 0.58), FIBA 0.95 (0.27); on SportsMOT test frames the top box is the ball in 54 of 77 frames (30). Our own clips keep `model.pt` (`--ball own`, the default): the new detector takes red sleeves for the ball in video_4 and finds fewer balls in video_1/video_2. Next: frames from college women's games with sleeves |
 | Join unnumbered pieces across long gaps | Short gaps are done (section 6). Longer gaps need appearance features. |
 | The remaining 11 clips | Only if the scores above are worth it; about 7 h on CPU. |
@@ -149,4 +172,4 @@ The items below are kept for reference.
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
 1. Accuracy issues (section 6), of which the remaining ones need more footage or a retrained ball detector (see each row). Next: speed (section 5) or SportsMOT (section 8).
 2. Speed (section 5), when clips get longer.
-3. SportsMOT (section 8): one clip from each remaining game, then the ball detector if the ball problem holds up.
+3. SportsMOT (section 8): check the four clips' events by eye, then the remaining 11 clips if worth it.
