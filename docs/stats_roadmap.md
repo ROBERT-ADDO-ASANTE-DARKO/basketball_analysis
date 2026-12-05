@@ -138,7 +138,7 @@ The items below are kept for reference.
 | Item | Notes |
 |---|---|
 | Run one clip from each of the other three games | `v_00HRwkvvjtQ_c001` (46.5 s), `v_BgwzTUxJaeU_c014` (40 s), `v_4r8QL_wglzQ_c001` (35.4 s); about 2–2.5 h on CPU. Shows whether the ball problem is FIBA-specific and gives tracking scores across games. |
-| Ball detector for other balls | **Prepared** (`training/train_ball_detector.ipynb`): a separate one-class Ball detector at 1280, from about 2,600 images: Roboflow "FIBA Basketball" v9 and "Basketball Broadcast" v17 (both CC BY 4.0), the Ball boxes of Basketball-Players-17, and the hand-corrected video_1/video_2 frames. `model.pt`'s ball mAP50 is 0.80 on its own test images, 0.44 on the video_1/video_2 frames, and it misses the FIBA ball in SportsMOT most of the time. A held-out test set of 200 frames (video_4 and four SportsMOT games) is pre-labelled and needs correcting by hand. Next: train on Modal, then score |
+| Ball detector for other balls | **Done** ([ball_detector.md](ball_detector.md)): a one-class Ball detector at 1280 px, `--ball broadcast`, for NBA, FIBA and SportsMOT footage. On held-out NBA match-ups its AP50 is 0.94 (`model.pt` 0.58), FIBA 0.95 (0.27); on SportsMOT test frames the top box is the ball in 54 of 77 frames (30). Our own clips keep `model.pt` (`--ball own`, the default): the new detector takes red sleeves for the ball in video_4 and finds fewer balls in video_1/video_2. Next: frames from college women's games with sleeves |
 | Join unnumbered pieces across long gaps | Short gaps are done (section 6). Longer gaps need appearance features. |
 | The remaining 11 clips | Only if the scores above are worth it; about 7 h on CPU. |
 

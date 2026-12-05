@@ -8,8 +8,10 @@ sys.path.append("../")
 from utils import read_stub, save_stub
 
 class BallTracker:
-    def __init__(self, model_path, conf=0.3, max_distance_per_frame=80):
+    def __init__(self, model_path, conf=0.3, max_distance_per_frame=80, imgsz=640):
         self.model = YOLO(model_path)
+        # The size the model was trained at: 640 for models/model.pt, 1280 for the ball-only detectors
+        self.imgsz = imgsz
         # The ball is small and often blurred, so a lower threshold than for players
         # catches more frames; outliers are removed afterwards by remove_wrong_detections.
         self.conf = conf
@@ -23,7 +25,7 @@ class BallTracker:
             detections = []
             for i in range(0, len(frames), batch_size):
                 batch_frames = frames[i:i + batch_size]
-                for result in self.model.predict(batch_frames, conf = self.conf, verbose = False):
+                for result in self.model.predict(batch_frames, conf = self.conf, imgsz = self.imgsz, verbose = False):
                     self.cls_names = result.names
                     detections.append(sv.Detections.from_ultralytics(result))
 
@@ -76,7 +78,7 @@ class BallTracker:
             return candidates
         candidates = []
         for i in range(0, len(frames), 20):
-            for result in self.model.predict(frames[i:i + 20], conf=min_conf, verbose=False):
+            for result in self.model.predict(frames[i:i + 20], conf=min_conf, imgsz=self.imgsz, verbose=False):
                 ball_id = [k for k, n in result.names.items() if n == "Ball"][0]
                 keep = result.boxes.cls.cpu().numpy() == ball_id
                 boxes = result.boxes.xyxy.cpu().numpy()[keep]

@@ -51,9 +51,11 @@ python main.py input_videos/video_1.mp4                          # whole clip
 python main.py input_videos/video_4.mp4 --start 51 --duration 10 # part of a clip
 python main.py input_videos/video_4.mp4 --list-shots             # list scene cuts and live shots
 python main.py input_videos/video_4.mp4 --shots --league ncaa    # analyse each live shot, then combine
+python main.py input_videos/fiba_game.mp4 --ball broadcast --league fiba  # NBA, FIBA or SportsMOT footage
 ```
 
 - **League:** `--league nba|wnba|ncaa|fiba` sets the three-point line, for 2 vs 3 points, the court zones and the drawn court. The default is `nba`.
+- **Ball detector:** `--ball own` (the default) uses `models/model.pt`, which is best on our own clips. `--ball broadcast` uses the ball-only detector, which finds far more balls in NBA, FIBA and SportsMOT broadcasts but takes red sleeves for the ball in video_4 ([ball_detector.md](docs/ball_detector.md)).
 - **Caching:** results of every slow step (detection, keypoints, number reading) are cached in `stubs/<clip>/`, so later runs on the same clip are fast. Delete that folder if you replace a video with a different one of the same name.
 - **Speed:** about 2.7 s per frame on a CPU, uncached, so a 10 s clip takes about 15 minutes. A GPU is much faster.
 - **Score graphic:** to confirm makes from the broadcast's score, add the positions of the two scores for your video to [configs/score_regions.json](configs/score_regions.json). Without an entry, makes come from the ball alone.
@@ -65,6 +67,7 @@ python main.py input_videos/video_4.mp4 --shots --league ncaa    # analyse each 
 | `models/model.pt` | Players, referees, ball, hoop (YOLO) | Roboflow `workspace-5ujvu/basketball-players-fy4c2-vfsuv` v17 |
 | `models/court_keypoints.pt` | 33 court landmarks (YOLO pose) | Roboflow `roboflow-jvuqo/basketball-court-detection-2` v12; pose mAP50 0.955 (`training/train_court_keypoints.ipynb`) |
 | `models/jersey_number_detector.pt` | Jersey number boxes (YOLO) | Roboflow `basketball-player-detection-3-ycjdo` v18; mAP50 0.98 (`training/train_jersey_numbers.ipynb`) |
+| `models/ball_detector_2.pt` | The ball only, at 1280 px (YOLO), for `--ball broadcast` | Roboflow `fibau18dataset/fiba-basketball` v9, `basketball-w376e/basketball-broadcast` v17 and `roboflow-jvuqo/basketball-player-detection-3-ycjdo` v18 (all CC BY 4.0), the Ball boxes of `model.pt`'s set, our corrected video_1/video_2 frames, and hand-labelled look-alike frames from `roboflow-jvuqo/basketball-court-detection-2` v12 (CC BY 4.0) and video_1–3 (`training/train_ball_detector.ipynb`) |
 | PARSeq (downloaded) | Reading jersey numbers and scores | Used as published, zero-shot |
 
 The training notebooks in `training/` run on GPUs through [Modal](https://modal.com) and download data from [Roboflow](https://roboflow.com). To use them you need your own Modal account (`modal token new`) and a `.env` file in the project root with your `ROBOFLOW_API_KEY`. `.env` is git-ignored, and notebook outputs are stripped on commit with nbstripout (`nbstripout --install`).

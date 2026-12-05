@@ -17,7 +17,15 @@ from events import PassDetector, ShotDetector, add_event_stats, dead_ball_holder
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
 from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
-def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, league="nba"):
+DEFAULT_BALL_MODEL = "models/model.pt"
+# Ball detector per kind of footage (docs/ball_detector.md): model.pt for our own clips, where the
+# ball-only detector boxes sleeves (video_4) and finds fewer balls (video_1, video_2); the ball-only
+# detector for NBA, FIBA and SportsMOT broadcasts, where it finds far more balls
+BALL_MODELS = {"own": (DEFAULT_BALL_MODEL, 640), "broadcast": ("models/ball_detector_2.pt", 1280)}
+
+
+def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, league="nba", ball_model=DEFAULT_BALL_MODEL,
+         ball_imgsz=640):
     # Stubs are cached per input video (and per stretch of it) so runs never share cached results
     fps = get_video_fps(input_video_path)
     stub_dir = os.path.join("stubs", segment_name(input_video_path, start_s, duration_s))
@@ -30,7 +38,10 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
 
     # Initialize Tracker
     player_tracker = PlayerTracker("models/model.pt")
-    ball_tracker = BallTracker("models/model.pt")
+    ball_tracker = BallTracker(ball_model, imgsz=ball_imgsz)
+    # Another ball model gets its own cached detections (and its own saved tracks, for comparing models)
+    ball_tag = ("" if ball_model == DEFAULT_BALL_MODEL and ball_imgsz == 640
+                else f"_{os.path.splitext(os.path.basename(ball_model))[0]}_{ball_imgsz}")
 
     # Get object tracks
     player_tracks = player_tracker.get_object_tracks(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "player_tracks.pkl"))
@@ -46,12 +57,14 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # Ball: keep several candidates per frame, drop ones that stay still in the world (a bottle by
     # the baseline, a ball lying out of bounds, a spot in the crowd; camera motion compensated with
     # the court homographies), pick the best path through the rest, then fill short gaps
-    ball_candidates = ball_tracker.get_ball_candidates(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "ball_candidates.pkl"))
+    ball_candidates = ball_tracker.get_ball_candidates(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, f"ball_candidates{ball_tag}.pkl"))
     hoop_boxes = HoopDetector("models/model.pt").get_hoop_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "hoop_boxes.pkl"))
     ball_candidates = ball_tracker.remove_crowd_candidates(ball_candidates, player_tracks, court_homographies, hoop_boxes,
                                                              frame_width=video_frames[0].shape[1])
     ball_tracks = ball_tracker.select_ball(ball_tracker.remove_static_candidates(ball_candidates, player_tracks, court_homographies), player_tracks)
     ball_detected = [1 in frame for frame in ball_tracks]   # real detections, before gaps are filled
+    # Saved for scoring against labelled frames; not read back by the pipeline
+    save_stub(os.path.join(stub_dir, f"ball_tracks{ball_tag}.pkl"), {"start_frame": start, "tracks": ball_tracks})
     ball_conf = [frame[1]["conf"] if 1 in frame else 0.0 for frame in ball_tracks]
     ball_tracks = ball_tracker.interpolate_ball_positions(ball_tracks)
 
@@ -251,7 +264,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
             "court_colors": court_colors}
 
 
-def analyse_shots(input_video_path, output_dir="output_videos", dry_run=False, league="nba"):
+def analyse_shots(input_video_path, output_dir="output_videos", dry_run=False, league="nba", ball_model=DEFAULT_BALL_MODEL,
+                  ball_imgsz=640):
     """
     A broadcast with cuts and replays (docs/scene_cuts.md): find the cuts, keep the live shots from
     the main camera, analyse each one as its own segment (tracking restarts at every cut), then
@@ -275,7 +289,8 @@ def analyse_shots(input_video_path, output_dir="output_videos", dry_run=False, l
         duration_s = round((c["end"] - c["start"]) / fps, 2)
         name = segment_name(input_video_path, start_s, duration_s)
         print(f"\n=== Shot {start_s:.2f}-{start_s + duration_s:.2f} s ===")
-        runs.append(main(input_video_path, os.path.join(output_dir, f"{name}_output.avi"), start_s, duration_s, league))
+        runs.append(main(input_video_path, os.path.join(output_dir, f"{name}_output.avi"), start_s, duration_s, league,
+                         ball_model, ball_imgsz))
 
     print("\n=== Whole video (live shots combined by team and jersey number) ===")
     player_stats, team_stats, players, labels, events = combine_runs(runs)
@@ -364,14 +379,25 @@ if __name__ == "__main__":
     parser.add_argument("--shots", action="store_true",
                         help="Broadcast with cuts: analyse each live shot separately and combine the stats")
     parser.add_argument("--list-shots", action="store_true", help="Only list the shots and which are live")
+    parser.add_argument("--ball", choices=list(BALL_MODELS), default="own",
+                        help="Ball detector: own (models/model.pt, the default) for our own clips, broadcast "
+                             "(models/ball_detector_2.pt) for NBA, FIBA and SportsMOT footage")
+    parser.add_argument("--ball-model", help="Another ball detector, in place of --ball")
+    parser.add_argument("--ball-imgsz", type=int, help="Image size for --ball-model (default 640)")
+    parser.add_argument("--output-dir", default="output_videos", help="Folder for the outputs (default: output_videos)")
     parser.add_argument("--league", choices=list(LEAGUES), default="nba",
                         help="Whose three-point line to use for 2 vs 3 points and drawing (default: nba)")
     args = parser.parse_args()
+    if args.ball_model:
+        args.ball_imgsz = args.ball_imgsz or 640
+    else:
+        args.ball_model, args.ball_imgsz = BALL_MODELS[args.ball]
 
     if args.shots or args.list_shots:
-        analyse_shots(args.input_video, dry_run=args.list_shots, league=args.league)
+        analyse_shots(args.input_video, args.output_dir, dry_run=args.list_shots, league=args.league,
+                      ball_model=args.ball_model, ball_imgsz=args.ball_imgsz)
         raise SystemExit
 
     name = segment_name(args.input_video, args.start, args.duration)
-    output_path = args.output or os.path.join("output_videos", f"{name}_output.avi")
-    main(args.input_video, output_path, args.start, args.duration, args.league)
+    output_path = args.output or os.path.join(args.output_dir, f"{name}_output.avi")
+    main(args.input_video, output_path, args.start, args.duration, args.league, args.ball_model, args.ball_imgsz)
