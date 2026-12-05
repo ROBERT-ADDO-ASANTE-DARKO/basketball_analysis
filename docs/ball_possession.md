@@ -74,7 +74,7 @@ When a defender crosses in front of the ball handler, the handler's box is lost,
 
 | Check | Rule |
 |---|---|
-| A was hidden with the ball | A held it at most 0.33 s before their box is lost, and an opponent's box covered at least 30% of it |
+| A was hidden with the ball | A held it at most 0.33 s before their box is lost, and another player's box, opponent or teammate, covered at least 30% of it |
 | B takes over | B first appears at most 1.5 s later, on the same team, not with a different number, and not on screen together with A |
 | B has the ball | It's in B's box, or within 0.2 box heights of it, in at least 3 of B's first 10 frames |
 | Nobody else on the team had it | No other teammate held the ball in between |
@@ -82,6 +82,8 @@ When a defender crosses in front of the ball handler, the handler's box is lost,
 A and B become one player, who holds the ball from before the occlusion until it leaves B's reach. It doesn't use court positions, unlike step 5 of [player_identity.md](player_identity.md): the mapping was missing for 1 s around this drive.
 
 **Results:** it applies once in the ten test stretches, to this drive. The steal, the pass and #1's shot are gone, and the 14.3 s shot is #22's. Nothing else changes, and the SportsMOT scores are the same.
+
+**A teammate can hide the handler too.** At first only an opponent's box counted. In SportsMOT's c003 at 28.0 s, Australia's #10 dribbled behind her teammate #8, came out as a new player, and the defenders' boxes in between made a steal and a steal back. Allowing any player's box removes both, and nothing changes in the other clips.
 
 **Limitations:** if the handler isn't tracked again, or comes out without the ball, the touches still go to the defenders. A real steal followed by the ball going straight back to a teammate who has just come into view, all within 1.5 s, would be missed.
 

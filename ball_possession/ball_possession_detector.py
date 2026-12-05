@@ -24,9 +24,17 @@ import numpy as np
 
 
 class BallPossessionDetector:
-    def __init__(self, max_distance=0.15, min_frames=5, max_ball_gap=10, reach_top=-0.1, reach_bottom=0.6):
+    def __init__(self, max_distance=0.15, min_frames=5, max_ball_gap=10, reach_top=-0.1, reach_bottom=0.6, team_frames=8):
         self.max_distance = max_distance
         self.min_frames = min_frames
+        # The team that last had the ball, for detect's tie-breaks, changes only after the other
+        # team's player is chosen with the ball inside their box in this many frames, without the
+        # team's own player chosen in between. A bouncing ball briefly out of the dribbler's reach
+        # leaves only the defender beside her, and the ball isn't in the defender's box either
+        # (v_5ekaksddqrc_c003 at 14.3 s). Counting any frame the defender was chosen, a bounce pass
+        # flying past a defender's feet turned the team over, and the tie-break then kept the ball
+        # with him through the catch (v_00HRwkvvjtQ_c001 at 37.4 s).
+        self.team_frames = team_frames
         self.max_ball_gap = max_ball_gap
         self.reach_top = reach_top
         self.reach_bottom = reach_bottom
@@ -40,8 +48,9 @@ class BallPossessionDetector:
                 reliable[a + 1:b] = True
         return reliable
 
-    def candidates(self, players, ball_bbox):
-        """[(score, track id)] of the players within reach of the ball, best (lowest) first."""
+    def candidates(self, players, ball_bbox, with_gap=False):
+        """[(score, track id)] of the players within reach of the ball, best (lowest) first. With
+        with_gap, [(score, track id, gap)]: gap is 0 when the ball centre is inside the box."""
         bx, by = (ball_bbox[0] + ball_bbox[2]) / 2, (ball_bbox[1] + ball_bbox[3]) / 2
         out = []
         for track_id, player in players.items():
@@ -52,7 +61,8 @@ class BallPossessionDetector:
             if gap > self.max_distance * h:
                 continue
             top, bottom = y1 + self.reach_top * h, y1 + self.reach_bottom * h
-            out.append((float(np.hypot(bx - (x1 + x2) / 2, max(top - by, 0, by - bottom)) / h), track_id))
+            score = float(np.hypot(bx - (x1 + x2) / 2, max(top - by, 0, by - bottom)) / h)
+            out.append((score, track_id, float(gap)) if with_gap else (score, track_id))
         return sorted(out, key=lambda c: c[0])
 
     def raw_holder(self, players, ball_bbox):
@@ -83,24 +93,38 @@ class BallPossessionDetector:
                        ball (scores within `ambiguity`) and only one is on the team that last had
                        it, the ball stays with that team: a defender pressed against the ball
                        handler (overlapping boxes) doesn't take it (video_3: white P8 on red #12).
+                       Likewise if that team's player has the ball inside their box and the closer
+                       opponent doesn't: a defender running alongside a dribbler, nearer the camera,
+                       is lower in the image, so the bouncing ball is level with her chest and
+                       outside her box (SportsMOT v_5ekaksddqrc_c003 at 14.3-15.6 s: USA #15 beside
+                       Australia's #10 brought up the ball).
 
         Returns a list with the track id of the player holding the ball in each frame, or None.
         """
         reliable = self._reliable_ball_frames(ball_detected)
-        raw, team = [], None
+        raw, team, other, run = [], None, None, 0
         for frame_num, players in enumerate(player_tracks):
             ball = ball_tracks[frame_num].get(1, {}).get("bbox")
-            found = self.candidates(players, ball) if ball is not None and reliable[frame_num] else []
+            found = self.candidates(players, ball, with_gap=True) if ball is not None and reliable[frame_num] else []
             choice = found[0][1] if found else None
             if player_teams is not None and len(found) > 1 and team is not None and player_teams.get(choice) != team:
-                for score, tid in found[1:]:
-                    if score - found[0][0] > ambiguity:
-                        break
-                    if player_teams.get(tid) == team:
+                best_score, _, best_gap = found[0]
+                for score, tid, gap in found[1:]:
+                    if player_teams.get(tid) == team and (score - best_score <= ambiguity or (gap == 0 and best_gap > 0)):
                         choice = tid
                         break
-            if choice is not None and player_teams is not None:
-                team = player_teams.get(choice, team)
+            new_team = player_teams.get(choice) if choice is not None and player_teams is not None else None
+            inside = choice is not None and next(g for _, tid, g in found if tid == choice) == 0
+            if new_team is not None and new_team != team:
+                if team is None:
+                    team = new_team
+                elif inside:
+                    run = run + 1 if new_team == other else 1
+                    other = new_team
+                    if run >= self.team_frames:
+                        team, run = new_team, 0
+            elif new_team is not None:
+                run = 0
             raw.append(choice)
         return self._smooth(raw)
 

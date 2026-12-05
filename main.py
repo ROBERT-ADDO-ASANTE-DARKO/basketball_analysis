@@ -6,6 +6,7 @@ from utils.scene_cuts import shots as find_shots
 from utils.shot_classifier import ShotClassifier
 from stats.combine import combine_runs
 from tracking import HoopDetector, PlayerTracker, BallTracker, RefereeDetector, RefereeTracker, find_referee_tracks, stitch_tracks
+from tracking.camera_motion import get_camera_motion
 from drawers import EventsDrawer, PlayerTracksDrawer, BallTracksDrawer, RefereeTracksDrawer, SpeedAndDistanceDrawer, MinimapDrawer, positions_by_frame, PossessionDrawer
 from team_assigner import TeamAssigner
 from speed_and_distance import SpeedAndDistanceEstimator
@@ -61,7 +62,13 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     hoop_boxes = HoopDetector("models/model.pt").get_hoop_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "hoop_boxes.pkl"))
     ball_candidates = ball_tracker.remove_crowd_candidates(ball_candidates, player_tracks, court_homographies, hoop_boxes,
                                                              frame_width=video_frames[0].shape[1])
-    ball_tracks = ball_tracker.select_ball(ball_tracker.remove_static_candidates(ball_candidates, player_tracks, court_homographies), player_tracks)
+    ball_candidates = ball_tracker.remove_static_candidates(ball_candidates, player_tracks, court_homographies)
+    # Again with the camera's motion measured from the image, which holds off the floor too (a disc
+    # painted on the wall behind the bench in SportsMOT), remembering static spots for 3 s
+    camera_motion = get_camera_motion(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "camera_motion.pkl"))
+    ball_candidates = ball_tracker.remove_static_candidates(ball_candidates, player_tracks, camera_motion, memory=int(round(3 * fps)),
+                                                           hoop_boxes=hoop_boxes)
+    ball_tracks = ball_tracker.select_ball(ball_candidates, player_tracks)
     ball_detected = [1 in frame for frame in ball_tracks]   # real detections, before gaps are filled
     # Saved for scoring against labelled frames; not read back by the pipeline
     save_stub(os.path.join(stub_dir, f"ball_tracks{ball_tag}.pkl"), {"start_frame": start, "tracks": ball_tracks})

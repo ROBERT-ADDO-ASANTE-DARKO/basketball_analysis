@@ -2,7 +2,10 @@
 A ball handler hidden behind an opponent. See docs/ball_possession.md.
 
 When a defender crosses in front of the ball handler, the handler's box is lost and the only boxes
-left at the ball are the defenders', so the ball seems stolen. The handler then comes out from behind
+left at the ball are the defenders', so the ball seems stolen. A teammate in front hides the handler
+just the same (SportsMOT v_5ekaksddqrc_c003 at 28.0 s: Australia's #10 dribbled behind her teammate
+#8, then past two defenders, and came out as a new track; it read as a steal by USA #15 and a
+steal back). The handler then comes out from behind
 them, still with the ball, under a new track ID. In video_4 at 13.1-14.2 s, red #22's drive past white
 #21 became a steal by #21, a pass to #1 and a shot by #1.
 
@@ -27,8 +30,8 @@ def find_hidden_carries(holders, player_tracks, players, ball_tracks, ball_detec
     players: {player ID: {"team", "number"}}
 
     Player A was hidden while carrying the ball, and is player B, if:
-    - A held the ball at most max_lost_s before their box is lost (for at least min_gap_frames), and an opponent's box covers at
-      least min_covered of it in the last frames
+    - A held the ball at most max_lost_s before their box is lost (for at least min_gap_frames), and another player's box
+      (either team) covers at least min_covered of it in the last frames
     - B first appears at most max_hidden_s later, on A's team, not with a different number, and not on
       screen together with A (at most max_overlap_frames)
     - the ball (real detections) is in B's box, or within `reach` box heights of it, in at least
@@ -63,7 +66,7 @@ def find_hidden_carries(holders, player_tracks, players, ball_tracks, ball_detec
             continue
         covered = any(_overlap_share(player_tracks[f][a]["bbox"], q["bbox"]) >= min_covered
                       for f in range(max(0, lost - 2), lost + 1) if a in player_tracks[f] for pid, q in player_tracks[f].items()
-                      if players[pid]["team"] not in (None, team))
+                      if pid != a)
         if not covered:
             continue
         for b, b_frames in sorted(frames.items(), key=lambda kv: kv[1][0]):

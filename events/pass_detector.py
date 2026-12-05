@@ -17,7 +17,7 @@ from .dead_ball import is_dead
 
 class PassDetector:
     def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_same_iou=0.3, min_hold_conf=0.2,
-                 clear_conf=0.5, min_clear_frames=2, min_seen_share=0.8, min_apart_frames=3):
+                 clear_conf=0.5, min_clear_frames=2, min_seen_share=0.8, min_apart_frames=3, min_clear_hold=3, min_clear_share=0.3):
         self.fps = fps
         self.max_gap = int(round(max_gap_s * fps))
         # A steal keeps the ball: the new team must hold on this long (nobody holding it in between
@@ -38,6 +38,11 @@ class PassDetector:
         self.clear_conf = clear_conf
         self.min_clear_frames = min_clear_frames
         self.min_seen_share = min_seen_share
+        # Or the ball is clearly seen in a good part of the hold, and hidden in the hands for the
+        # rest: SportsMOT v_5ekaksddqrc_c003 at 25.3 s, an offensive rebound held for 0.44 s, seen
+        # at 0.60-0.80 in 4 of 11 frames. Look-alike chains don't reach clear_conf.
+        self.min_clear_hold = min_clear_hold
+        self.min_clear_share = min_clear_share
         # Two boxes that overlap at the handover are still two people if both are there and apart in
         # this many frames in the second before it, and again in the second after it: a handoff
         self.min_apart_frames = min_apart_frames
@@ -90,6 +95,17 @@ class PassDetector:
             same_holder = stretches[before[2]]["holder"] == stretches[after[1]]["holder"]
             if gaps_ok and (span < self.max_flyby or (same_holder and span < self.max_contact)):
                 drop.update(range(a, b + 1))
+        # The clip starts in the middle of play: a run that short at the very start, before the other
+        # team holds the ball, is taken as a fly-by too (SportsMOT 4r8QL: red P8 for one frame at
+        # 0.2 s, then white #15 dribbling up the court, read as a steal). Only if the other team then
+        # keeps the ball that long itself: in video_4 at 20.3 s #1's real pass to #35 flew past a
+        # defender's box, a fly-by of its own
+        if len(runs) > 1:
+            (_, a, b), (_, c, d) = runs[0], runs[1]
+            span = lambda i, j: stretches[j]["end"] - stretches[i]["start"]
+            if (span(a, b) < self.max_flyby and span(c, d) >= self.max_flyby and c not in drop
+                    and stretches[c]["start"] - stretches[b]["end"] <= self.max_gap):
+                drop.update(range(a, b + 1))
         return [st for i, st in enumerate(stretches) if i not in drop]
 
     def holder_stretches(self, holders, player_teams, positions, touches=(), ball_conf=None):
@@ -113,8 +129,10 @@ class PassDetector:
     def _ball_seen(self, conf):
         """Was the ball really seen during a hold? conf: its detection confidence per frame, 0 where undetected."""
         conf = np.asarray(conf)
+        clear = conf >= self.clear_conf
         return bool(np.median(conf) >= self.min_hold_conf
-                    or ((conf >= self.clear_conf).sum() >= self.min_clear_frames and (conf > 0).mean() >= self.min_seen_share))
+                    or (clear.sum() >= self.min_clear_frames and (conf > 0).mean() >= self.min_seen_share)
+                    or (clear.sum() >= self.min_clear_hold and clear.mean() >= self.min_clear_share))
 
     @staticmethod
     def _iou(p, q):

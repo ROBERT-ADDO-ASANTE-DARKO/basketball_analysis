@@ -11,6 +11,7 @@ Sections 2 and 3 of [stats_roadmap.md](stats_roadmap.md). The events come from t
 Events can only be as good as the ball track, so the ball tracker was rebuilt (`tracking/ball_tracker.py`):
 - **Several candidates per frame.** All ball boxes at confidence ≥ 0.1 are kept, up to 5 per frame, instead of the single most confident one. In video_2 the most confident box was often an orange bottle, and once the bottle was filtered out, nothing was left.
 - **Static objects removed, with camera motion compensated.** A candidate is static if something sits at the same spot in at least 15 of the 21 frames around it, after mapping between frames with the court homographies (`inv(H_f) @ H_g`). This holds for any still point, on the floor or not, because the broadcast camera pans and zooms from a fixed position. It removes the bottle, a ball lying out of bounds, and fixed spots in the crowd. A ball held by a player standing still is kept, because it's inside their box.
+- **Static objects off the floor, with the camera's motion measured from the image.** The court homographies are fitted to floor keypoints, and a point high on the wall drifts 30–60 px between frames when mapped with them. So the filter runs a second time with motion from the image itself (`tracking/camera_motion.py`): ORB features matched between consecutive frames, a similarity transform fitted with RANSAC, and the transforms chained back to frame 0. It's cached as `camera_motion.pkl`. This pass also remembers each static spot for 3 s, so a look-alike that is only static part of the time goes too. Candidates in a player's box or around a hoop are kept, since a ball can rest on the rim (FIBA Asia at 31.4–32.2 s). In SportsMOT's Women's World Cup clip (c003), the kept ball sat on a red disc painted on the wall behind the bench for 4.6–9.6 s and 33.8–41 s (about 0.8 confidence), and the USA's passes were missed.
 - **Weak look-alikes in the crowd removed** (`remove_crowd_candidates`). A candidate goes if all of these hold:
   - it's weak (confidence under 0.35)
   - it's more than 1.5 m off the court, its image point mapped onto the floor
@@ -40,13 +41,16 @@ Checked on contact sheets: the new frames are mostly the real ball (dribbles, in
 **Who holds the ball** (`ball_possession/ball_possession_detector.py`):
 - **Distance:** measured to each player's *reach*, a vertical line down the middle of the box from just above the head (10% of the box height) to the hips (60%). An earlier single "hands point" at 45% gave white #12's overhead pass in video_2 to the shorter defender in front of him.
 - **Ambiguity:** when two players are about equally close (within 0.1 box heights), the ball stays with the team that last had it. A defender pressed against the ball handler doesn't take it.
+- **Inside the box:** the team that last had the ball also keeps it when the ball is inside its player's box but outside the nearer opponent's. In c003 at 14 s the USA's #15 ran alongside Australia's dribbler, nearer the camera, so the bouncing ball was level with her chest and she scored as nearer: a false steal.
+- **The team that "last had it"** changes only after the other team has the ball inside a player's box for 8 frames. Counting every frame where they were merely nearest was too quick: in the NCAA clip's bounce pass at 37.4 s the ball passed a defender, the remembered team flipped, and the receiver lost the ball to him.
 
 **Cleaning the holder stretches,** before anything else uses them. This affects the possession bar, team possession, time on the ball and all events.
 - **Quick touches are added** (`find_touches`). Where nobody holds the ball and its path turns by more than 90° and reverses sideways, within reach of a player's upper body, that player touched it. This catches a catch-and-pass too quick for a holder (video_2: white #12 had the ball for 0.1 s).
   - The tops of lobs and dribbles only reverse vertically, so they don't count. Without the sideways rule, video_2 had 22 "touches".
   - Floor bounces are below the reach line, and turns near the hoop are left to shot detection.
-- **Possessions with the ball mostly unseen are dropped:** the median ball confidence over the stretch must be at least 0.2, counting undetected frames as 0. Real holds have 0.25–0.88. A chain of weak look-alikes on a player has 0.00–0.12 (video_3: a ball-like spot on red #2 while the real ball was lost in a scramble). A hold is also kept if the ball was detected in at least 80% of its frames, and at 0.5 or more in at least 2 of them: a ball in front of a player's head or arms goes faint for part of a real hold (video_4 at 20.3 s: white #1 about to pass, 0.73 and 0.59, then 0.12).
+- **Possessions with the ball mostly unseen are dropped:** the median ball confidence over the stretch must be at least 0.2, counting undetected frames as 0. Real holds have 0.25–0.88. A chain of weak look-alikes on a player has 0.00–0.12 (video_3: a ball-like spot on red #2 while the real ball was lost in a scramble). A hold is also kept if the ball was detected in at least 80% of its frames, and at 0.5 or more in at least 2 of them: a ball in front of a player's head or arms goes faint for part of a real hold (video_4 at 20.3 s: white #1 about to pass, 0.73 and 0.59, then 0.12). A hold is also kept if the ball is seen at 0.5 or more in at least 3 frames and 30% of the hold: an offensive rebound held in the hands (c003 at 25.3 s, seen at 0.60–0.80 in 4 of 11 frames). Look-alike chains don't reach 0.5.
 - **Fly-bys are dropped:** the other team "holding" the ball for under 0.6 s between two holders of one team is the ball flying past. In video_2 a kick-out pass flew past two navy defenders.
+- **At the start of the clip,** a hold under 0.6 s before the other team has the ball counts as a fly-by too, if that team then keeps it at least 0.6 s. Nothing before it shows who had the ball. In two SportsMOT clips a one-frame touch at 0.2 s read as a steal by the team bringing the ball up. Without the last condition, video_4's pass #1 → #35 went, because the ball flew past a defender in between.
 - **Defender contact is dropped:** if the same player holds the ball before and after, an opponent "holding" it for up to 1 s in between is a defender in contact (video_4: red P5 for 0.7 s in the middle of white #21's dribble).
 - **A shot rising past a teammate's box:** a short stretch that starts the very frame the previous one ends, right before a shot attempt, is the shot in flight (video_4: #21's shot passed white #9). The shooter is the previous holder.
 - **Team from the player identity,** not the jersey in the frame.
@@ -122,6 +126,25 @@ Checked by eye, frame by frame, around every event and every change of holder:
 - **#35 → #21:** the handoff was rejected as two boxes on one player, because their boxes overlap as they meet.
 - **The names were wrong too:** one box covered #1, red #22 and #35 in turn ([player_identity.md](player_identity.md), steps 2 and 5).
 - **Not a pass:** at 5.4 s a faint ball detection (0.15) sits on white #1's head while #21 is dribbling. That hold is still dropped, as it should be.
+
+**video_4 (51.2–61.1 s) gained a pass** with the SportsMOT fixes below: #21 → P14 at 55.2 s, to a teammate whose number was never read.
+
+## SportsMOT clips
+
+The four SportsMOT clips ([stats_roadmap.md](stats_roadmap.md#8-testing-on-longer-footage-sportsmot), `--ball broadcast`) were watched in full. Their events looked mostly right, but two clips had missed passes and false steals:
+
+| Clip, time | Shown | What happens | Cause | Fix |
+|---|---|---|---|---|
+| c003, 4.6–9.6 s and 33.8–46 s | Long stretches with no holder | The USA moves the ball around | The kept ball sat on a red disc painted on the wall behind the bench | Second static filter, camera motion from the image ([above](#ball-tracking-first)) |
+| c003, 14.0 s | Steal by USA #15 | Australia's #10 dribbles up the court; #15 runs alongside | #15, nearer the camera, scored as nearer the bouncing ball | Inside-the-box rule ([above](#possession-cleaned)) |
+| c003, 25–26.5 s | Pass P14 → #6, then a steal by #10 | Australia's offensive rebound and a pass out to #10 | The rebound hold was dropped: the ball was hidden in the hands for 7 of 11 frames | Clear-hold rule ([above](#possession-cleaned)) |
+| c003, 28.3–28.9 s | Steal by #15, then a steal back | Australia's #10 dribbles behind her teammate #8 and past two defenders | Her box was lost and came back as a new player; the hidden-handler rule only allowed an opponent in front | A teammate may hide her too ([ball_possession.md](ball_possession.md#a-ball-handler-hidden-behind-an-opponent)) |
+| FIBA Asia, 0.2 s | Steal from red P8 | White #15 brings the ball up | P8 "held" it for one frame at the start | Opening fly-by rule ([above](#possession-cleaned)) |
+| FIBA Asia, 26.8–28.2 s | Steal by white "#13", who then makes a three | Red passes to red #13, who makes the three; the shot clock runs on (17 → 14) | A box moved from white #5 onto red #13, and all of it was labelled white | Team runs split where the number changes ([player_identity.md](player_identity.md#2-split-tracks-where-they-jump-to-another-player)) |
+
+**Now:** c003 has no steals. It has the pass P12 → #10 after the rebound, the 30.4 s basket goes to Australia's #10 instead of a split-off piece, and the USA's passes at 5.7, 34.4, 34.6, 40.3 and 45.9 s appear. FIBA Asia has no steals either: red #15 passes to the shooter (P20, the piece of red #13 that couldn't be joined) and gets the assist. USA vs Russia's steal at 16.4 s became the pass P14 → #13 and an assist on #13's three, which the video confirms, and its own opening "steal" at 0.2 s went. The NCAA clip gained two passes in a crowd at 28.5–30.3 s. video_1–3 have the same events as before.
+
+**Still wrong:** c003's rebound at 26.5 s goes to #10 instead of Australia's #15, who shot and rebounded her own miss: the shot detector skips the shooter's own re-hold. c003 has a ball in 59% of frames instead of 75%, mostly because of the wall disc.
 
 ## Limitations
 

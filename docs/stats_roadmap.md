@@ -136,11 +136,11 @@ The items below are kept for reference.
 
 | Clip | MOTA | IDF1 | HOTA | ID switches | IDs for 10 players |
 |---|---|---|---|---|---|
-| c003 (Women's World Cup) | 0.89 | 0.68 (0.47) | 0.60 (0.47) | 80 | 25 (29) |
+| c003 (Women's World Cup) | 0.89 | 0.68 (0.47) | 0.61 (0.47) | 79 | 24 (29) |
 | NCAA | 0.90 | 0.82 (0.48) | 0.68 (0.45) | 73 | 22 (29) |
 | FIBA Asia | 0.92 | 0.80 (0.61) | 0.68 (0.55) | 52 | 27 (26) |
 | USA vs Russia | 0.87 | 0.66 (0.39) | 0.55 (0.36) | 124 | 29 (35) |
-| **All** | **0.89** | **0.74 (0.49)** | **0.63 (0.46)** | 329 | |
+| **All** | **0.89** | **0.74 (0.49)** | **0.63 (0.46)** | 328 | |
 
 Detection holds up across games: recall 89–94%, precision about 98.5%. Identity varies more, and every clip still splits its 10 players into 22–29 IDs.
 
@@ -148,11 +148,13 @@ Detection holds up across games: recall 89–94%, precision about 98.5%. Identit
 
 | Clip | Right / wrong / none | Frames with a ball | A player holds it |
 |---|---|---|---|
-| c003 | 12 / 3 / 4 | 75% | 23.6 of 48.6 s |
-| NCAA | 15 / 1 / 1 | 72% | 35.2 of 46.5 s |
-| USA vs Russia | 14 / 1 / 3 | 76% | 29.5 of 40.0 s |
-| FIBA Asia | 19 / 0 / 4 | 79% | 24.3 of 35.4 s |
-| **All** | **60 / 5 / 12 (of 77)** | | |
+| c003 | 14 / 0 / 5 (was 12 / 3 / 4) | 59% (was 75%) | 26.7 of 48.6 s (was 18.8) |
+| NCAA | 15 / 1 / 1 | 72% | 32.6 of 46.5 s (was 31.2) |
+| USA vs Russia | 14 / 1 / 3 | 76% | 28.4 of 40.0 s (was 26.5) |
+| FIBA Asia | 19 / 0 / 4 | 78% | 22.2 of 35.4 s (was 20.9) |
+| **All** | **62 / 2 / 13 (of 77)** (was 60 / 5 / 12) | | |
+
+"Was" is before the fixes from checking the events by eye (below, and [events.md](events.md#sportsmot-clips)). c003's ball sat on a red disc painted on the wall for about 10 s; a second static filter, with the camera's motion measured from the image, removes it. Held time is the sum of the printed possession stretches.
 
 With `model.pt`, c003's ball was detected confidently (≥ 0.3) in only 26% of frames (now 81%), and a player held it for about 10 of 48 s, so possession and events were unreliable. The FIBA ball, two-tone and about 10 px across in these wide views, was often missed even when clearly visible.
 
@@ -160,7 +162,7 @@ With `model.pt`, c003's ball was detected confidently (≥ 0.3) in only 26% of f
 
 | Item | Notes |
 |---|---|
-| Check the events by eye | Possession and events now have a ball to work from, but haven't been checked against the video. c003 has the most wrong balls; USA vs Russia the weakest tracking. |
+| Check the events by eye | **Done** ([events.md](events.md#sportsmot-clips)). c003 and FIBA Asia had missed passes and false steals: a ball on a painted wall disc, a defender running alongside the dribbler, a rebound hold dropped, a dribbler hidden behind a teammate, a one-frame hold at the clip's start, and a box that moved from white #5 onto red #13. All fixed. Left: c003's offensive rebound at 26.5 s goes to the wrong player (the shooter's own re-hold isn't a rebound yet). |
 | Ball detector for other balls | **Done** ([ball_detector.md](ball_detector.md)): a one-class Ball detector at 1280 px, `--ball broadcast`, for NBA, FIBA and SportsMOT footage. On held-out NBA match-ups its AP50 is 0.94 (`model.pt` 0.58), FIBA 0.95 (0.27); on SportsMOT test frames the top box is the ball in 54 of 77 frames (30). Our own clips keep `model.pt` (`--ball own`, the default): the new detector takes red sleeves for the ball in video_4 and finds fewer balls in video_1/video_2. Next: frames from college women's games with sleeves |
 | Join unnumbered pieces across long gaps | Short gaps are done (section 6). Longer gaps need appearance features. |
 | The remaining 11 clips | Only if the scores above are worth it; about 7 h on CPU. |
@@ -172,4 +174,4 @@ With `model.pt`, c003's ball was detected confidently (≥ 0.3) in only 26% of f
 **Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
 1. Accuracy issues (section 6), of which the remaining ones need more footage or a retrained ball detector (see each row). Next: speed (section 5) or SportsMOT (section 8).
 2. Speed (section 5), when clips get longer.
-3. SportsMOT (section 8): check the four clips' events by eye, then the remaining 11 clips if worth it.
+3. SportsMOT (section 8): the remaining 11 clips, if worth it. The four clips' events are checked.

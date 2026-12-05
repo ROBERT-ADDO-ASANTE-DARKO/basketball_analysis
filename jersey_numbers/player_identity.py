@@ -190,7 +190,10 @@ class PlayerIdentifier:
            - runs shorter than max_occlusion between two runs of the same team: another player
              passing in front, not a swap
            - runs that read the same number as their neighbor: the same player, tinted by an opponent in
-             front (video_4: white #9 as a red #9 for 0.5 s)
+             front (video_4: white #9 as a red #9 for 0.5 s). Not if the run also reads another
+             number: the box moved on to someone else inside it
+           After each step, a run that starts reading its neighbor's number and then another has
+           its boundary moved to where the number changes (shift).
            - runs whose weighted votes agree with their team less than min_team_purity of the
              time: an opponent overlapping the torso patch for a while, without a single number
              crop to back the change (a real swap is usually 85-100% one color). A run of at least
@@ -224,14 +227,42 @@ class PlayerIdentifier:
                     counts[torso[i]] += 1
             return counts
 
-        def relabel(runs):
+        def vote(runs):
             for run in runs:
                 counts = votes(run)
                 if counts:
                     run[0] = counts.most_common(1)[0][0]
             return _merge_runs(runs)
 
+        def relabel(runs):
+            return vote(shift(vote(runs)))
+
         numbers = numbers or [None] * len(raw)
+
+        def shift(runs):
+            """
+            A run that starts reading its neighbor's number and then another was still on the
+            neighbor's player, tinted, until the number changed: move the boundary halfway between.
+            SportsMOT 4r8QL: 1.7 s of white #5 tinted by red #13, then the box swapped onto red #13.
+            Left as one red run reading "5", the white run before it looked like the same player
+            tinted (same_number) and was absorbed, and the whole track became white.
+            """
+            differs = lambda x, y: x not in y and y not in x
+            near = 2 * self.min_swap_crops
+            for k in range(1, len(runs)):
+                a, b = runs[k - 1], runs[k]
+                a_reads = [(i, numbers[i]) for i in range(a[1], a[2]) if numbers[i] is not None]
+                b_reads = [(i, numbers[i]) for i in range(b[1], b[2]) if numbers[i] is not None]
+                for own, other in ((b_reads, a_reads[-near:]), (a_reads[::-1], b_reads[:near])):
+                    theirs, n = main_number([x for _, x in other])
+                    if n < self.min_swap_crops or not own or differs(own[0][1], theirs):
+                        continue
+                    j = next((j for j, (_, x) in enumerate(own) if differs(x, theirs)), None)
+                    if j is None or j < self.min_swap_crops or sum(differs(x, theirs) for _, x in own[j:]) < self.min_swap_crops:
+                        continue
+                    a[2] = b[1] = (own[j - 1][0] + own[j][0] + 1) // 2
+                    break
+            return runs
 
         def main_number(values):
             counts = Counter(n for n in values if n is not None)
@@ -261,12 +292,23 @@ class PlayerIdentifier:
             swapping boxes is far less likely.
             """
             number, n = main_number(numbers[runs[k][1]:runs[k][2]])
-            if n < self.min_swap_crops:
+            if n < self.min_swap_crops or other_number(runs[k], number):
                 return False
             near = 2 * self.min_swap_crops
             before = [x for x in numbers[runs[k - 1][1]:runs[k - 1][2]] if x is not None][-near:] if k > 0 else []
             after = [x for x in numbers[runs[k + 1][1]:runs[k + 1][2]] if x is not None][:near] if k + 1 < len(runs) else []
             return any(main_number(side)[0] == number and main_number(side)[1] >= self.min_swap_crops for side in (before, after))
+
+        def other_number(run, number):
+            """
+            The run also reads another number min_swap_crops times: the box moved on to someone else
+            inside it, so it isn't just the neighbor tinted. SportsMOT 4r8QL at 22.6-31.9 s: white #5
+            tinted red by red #13 passing close (reading "5"), then the box swaps onto red #13
+            (reading "13" and "3"); counted as one tinted run, the whole 9 s became white.
+            """
+            # Partial views ("1" on #21, "21" on #1) are the same player
+            others = [x for x in numbers[run[1]:run[2]] if x is not None and x not in number and number not in x]
+            return len(others) >= self.min_swap_crops
 
         def purity(run):
             counts = votes(run)

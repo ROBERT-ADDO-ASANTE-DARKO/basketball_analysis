@@ -93,7 +93,7 @@ class BallTracker:
         return np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
 
     def remove_static_candidates(self, candidates, player_tracks, homographies=None, window=10, min_frames=15,
-                                 max_spread=15, player_margin=0.1):
+                                 max_spread=15, player_margin=0.1, memory=0, hoop_boxes=None):
         """
         Drop candidates of objects that stay still in the world: a bottle by the baseline, a ball
         lying out of bounds, a ball-like spot in the crowd. A candidate is static if, in at least
@@ -102,21 +102,48 @@ class BallTracker:
         box (expanded by player_margin), so a ball held by a player standing still is kept.
 
         Camera motion: the broadcast camera pans and zooms from a fixed spot, so the mapping between
-        two frames' images is the homography inv(H_f) @ H_g built from the court homographies. It
-        holds for any still point, on the floor or not (a spectator). Frames without a homography
-        are compared without compensation.
+        two frames' images is the homography inv(H_f) @ H_g, from the court homographies or from
+        the image itself (tracking/camera_motion.py, more accurate off the floor). It holds for any
+        still point, on the floor or not (a spectator). Frames without a homography are compared
+        without compensation.
+
+        memory: frames for which a spot found static is remembered. A candidate outside every
+        player box within max_spread pixels of one, seen from its own frame, is dropped too, even
+        if it wasn't detected often enough around it to count as static itself: a disc painted on
+        the wall that the detector finds in 10 of 21 frames (v_5ekaksddqrc_c003).
+
+        hoop_boxes: per frame the hoop boxes; candidates around a hoop are never static. A ball
+        resting on the rim in a tip-in fight stands still (v_4r8QL_wglzQ_c001 at 31.4-32.2 s), and the
+        accurate camera motion would drop it.
         """
         centers = [np.array([self._center(c) for c in frame]).reshape(-1, 2) for frame in candidates]
         inverse = [np.linalg.inv(H) if H is not None else None for H in (homographies or [None] * len(candidates))]
 
-        def into(f, g):
-            """Candidate centers of frame g, seen in frame f's image."""
-            pts = centers[g]
-            if len(pts) == 0 or homographies is None or homographies[g] is None or inverse[f] is None:
+        def compensated(f, g):
+            return homographies is not None and homographies[g] is not None and inverse[f] is not None
+
+        def into(f, g, pts=None):
+            """Points of frame g (by default its candidate centers), seen in frame f's image."""
+            pts = centers[g] if pts is None else pts
+            if len(pts) == 0 or not compensated(f, g):
                 return pts
             m = inverse[f] @ homographies[g]
             return cv2.perspectiveTransform(pts.astype(np.float32).reshape(-1, 1, 2), m).reshape(-1, 2)
 
+        def on_player(f, center):
+            """On a player (a ball held still) or around a hoop (a ball on the rim): never static."""
+            for player in player_tracks[f].values():
+                x1, y1, x2, y2 = player["bbox"]
+                mx, my = player_margin * (x2 - x1), player_margin * (y2 - y1)
+                if x1 - mx <= center[0] <= x2 + mx and y1 - my <= center[1] <= y2 + my:
+                    return True
+            for x1, y1, x2, y2, *_ in (hoop_boxes[f] if hoop_boxes is not None else []):
+                w, h = x2 - x1, y2 - y1
+                if x1 - 2 * w <= center[0] <= x2 + 2 * w and y1 - 3 * h <= center[1] <= y2 + 2 * h:
+                    return True
+            return False
+
+        static_spots = []                      # (frame, center) of each candidate found static
         cleaned = []
         for f, frame in enumerate(candidates):
             lo, hi = max(0, f - window), min(len(candidates), f + window + 1)
@@ -125,17 +152,22 @@ class BallTracker:
             for k, c in enumerate(frame):
                 center = centers[f][k]
                 close = sum(1 for pts in others if len(pts) and np.min(np.linalg.norm(pts - center, axis=1)) <= max_spread)
-                static = close >= min_frames
-                if static:
-                    for player in player_tracks[f].values():
-                        x1, y1, x2, y2 = player["bbox"]
-                        mx, my = player_margin * (x2 - x1), player_margin * (y2 - y1)
-                        if x1 - mx <= center[0] <= x2 + mx and y1 - my <= center[1] <= y2 + my:
-                            static = False
-                            break
-                if not static:
+                if close >= min_frames and not on_player(f, center):
+                    static_spots.append((f, center))
+                else:
                     kept.append(c)
             cleaned.append(kept)
+        if not memory or not static_spots:
+            return cleaned
+
+        spot_frames = np.array([g for g, _ in static_spots])
+        for f, frame in enumerate(cleaned):
+            near = np.where(np.abs(spot_frames - f) <= memory)[0]
+            if not len(near) or not frame:
+                continue
+            spots = np.vstack([into(f, static_spots[i][0], static_spots[i][1].reshape(1, 2)) for i in near])
+            cleaned[f] = [c for c in frame if on_player(f, self._center(c))
+                          or np.min(np.linalg.norm(spots - self._center(c), axis=1)) > max_spread]
         return cleaned
 
     def remove_crowd_candidates(self, candidates, player_tracks, homographies, hoop_boxes, max_conf=0.35, off_court_m=1.5,
