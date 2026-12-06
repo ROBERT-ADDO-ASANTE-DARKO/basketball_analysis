@@ -68,7 +68,7 @@ Checked on contact sheets: the new frames are mostly the real ball (dribbles, in
 - **Shot position, 2 or 3 points:** the shooter's court position just before the shot, at most 0.5 s before the ball reaches the hoop and not before their last hold. This is checked against the three-point line of the league given with `--league` (below). The last hold alone can be stale: in a contested drive the defenders' touches are discarded, and the shooter's last clean hold may be at the start of the drive.
 - **Shooter at the ball at the release:** if the shooter's box isn't at the ball in any real ball detection during the 1 s before the attempt, the track identities are wrong at the release, and the shot goes to the box that was (below).
 - **Assist:** a made shot is assisted by the latest pass to the shooter, if the shooter caught it at most 3 s before releasing the shot and nothing else happened to the ball in between: no other pass or turnover (`events/assists.py`).
-- **Rebound:** after a shot that isn't a make, the first holder within 3 s; offensive for the shooter's team, defensive for the other.
+- **Rebound:** after a shot that isn't a make, the first holder within 3 s; offensive for the shooter's team, defensive for the other. A hold of at least 0.28 s while the attempt is still going counts, if the ball isn't near the hoop during it: a rebound caught under the basket and held up by the rim.
 
 ## Passes and turnovers
 
@@ -144,7 +144,9 @@ The four SportsMOT clips ([stats_roadmap.md](stats_roadmap.md#8-testing-on-longe
 
 **Now:** c003 has no steals. It has the pass P12 → #10 after the rebound, the 30.4 s basket goes to Australia's #10 instead of a split-off piece, and the USA's passes at 5.7, 34.4, 34.6, 40.3 and 45.9 s appear. FIBA Asia has no steals either: red #15 passes to the shooter (P20, the piece of red #13 that couldn't be joined) and gets the assist. USA vs Russia's steal at 16.4 s became the pass P14 → #13 and an assist on #13's three, which the video confirms, and its own opening "steal" at 0.2 s went. The NCAA clip gained two passes in a crowd at 28.5–30.3 s. video_1–3 have the same events as before.
 
-**Still wrong:** c003's rebound at 26.5 s goes to #10 instead of Australia's #15, who shot and rebounded her own miss: the shot detector skips the shooter's own re-hold. c003 has a ball in 59% of frames instead of 75%, mostly because of the wall disc.
+**Fixed after:** c003's offensive rebound at 25.3 s went to #10, who got the pass out, instead of the shooter (P12, Australia's #15), who rebounded her own miss under the basket. Her 0.44 s hold, ball up by the rim, was too short to split the attempt, so the attempt ran past it and the rebound rule looked only after it. A hold between the attempt's frames near the hoop now counts as the rebound ([above](#shots-makes-and-rebounds)). Nothing else changes in the eight clips.
+
+c003 has a ball in 59% of frames instead of 75%, mostly because of the wall disc.
 
 ## Limitations
 

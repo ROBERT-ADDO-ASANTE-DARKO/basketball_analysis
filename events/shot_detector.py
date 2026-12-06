@@ -276,11 +276,19 @@ class ShotDetector:
         """After a miss, the first holder within rebound_s: offensive for the shooter's team, defensive otherwise."""
         if made:
             return
-        after = [s for s in stretches if (s["holder"], s["start"]) not in ignore and s["start"] > a["end"]
+        # A hold inside the attempt counts too, between its frames near the hoop: a rebound caught
+        # under the basket and held up by the rim joins the attempt when it's shorter than a real
+        # possession (SportsMOT c003 at 25.3 s: Australia's shooter rebounded her own miss and passed
+        # out, and the rebound went to the receiver)
+        def prev_frame(s):
+            return max((f for f in a["frames"] if f < s["start"]), default=a["start"])
+
+        after = [s for s in stretches if (s["holder"], s["start"]) not in ignore and s["start"] > a["start"]
+                 and not any(s["start"] <= f < s["end"] for f in a["frames"])
                  and s["end"] - s["start"] >= self.max_flyby // 2 and s["start"] - a["end"] <= self.rebound
                  and s["holder"] is not None]
-        # The shooter's own stretch can run past the attempt (a layup still in hand); skip it
-        after = [s for s in after if not (s["holder"] == shooter["holder"] and s["start"] <= a["end"] + 1)]
+        # The shooter's own stretch can run past the ball near the hoop (a layup still in hand); skip it
+        after = [s for s in after if not (s["holder"] == shooter["holder"] and s["start"] <= prev_frame(s) + 1)]
         if after and after[0]["team"] is not None:
             r = after[0]
             events.append({"type": "rebound", "frame": r["start"], "player": r["holder"], "team": r["team"],
