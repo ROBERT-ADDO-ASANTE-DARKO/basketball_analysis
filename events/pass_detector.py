@@ -16,7 +16,7 @@ from .dead_ball import is_dead
 
 
 class PassDetector:
-    def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_same_iou=0.3, min_hold_conf=0.2,
+    def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_long_contact_s=1.2, max_handover_s=0.25, max_same_iou=0.3, min_hold_conf=0.2,
                  clear_conf=0.5, min_clear_frames=2, min_seen_share=0.8, min_apart_frames=3, min_clear_hold=3, min_clear_share=0.3):
         self.fps = fps
         self.max_gap = int(round(max_gap_s * fps))
@@ -53,6 +53,10 @@ class PassDetector:
         # player has it before and after, an opponent run up to this long is contact, not a steal
         # and a steal back (video_4: red P5 for 0.7 s in the middle of white #21's dribble)
         self.max_contact = int(round(max_contact_s * fps))
+        # A defender reaching in on the ball handler, with the ball going straight between their
+        # boxes (at most max_handover_s on one side), can "hold" it this long (_drop_flybys)
+        self.max_long_contact = int(round(max_long_contact_s * fps))
+        self.max_handover = int(round(max_handover_s * fps))
         # A "pass" between two players closer than this is more likely the holder detection switching
         # between two players fighting over the ball than a real pass
         self.min_pass_m = min_pass_m
@@ -72,29 +76,57 @@ class PassDetector:
 
     def _drop_flybys(self, stretches):
         """
-        Remove runs of stretches by one team that last under max_flyby frames and sit between
-        stretches of the other team (each gap within max_gap). In video_2 a kick-out pass flew past
-        two defenders for 0.5 s and read as a steal followed by a steal back. If the same player
-        holds the ball on both sides, runs up to max_contact frames go too (a defender in contact).
+        Remove short runs of stretches by one team that sit between stretches of the other team
+        (each gap within max_gap):
+        1. Fly-bys, all at once: runs under max_flyby frames, the ball flying past opponents (video_2:
+           a kick-out pass flew past two defenders for 0.5 s and read as a steal followed by a steal
+           back). If the same player holds the ball on both sides, runs up to max_contact frames go
+           too (video_4: red P5 for 0.7 s in the middle of white #21's dribble).
+        2. Contact, shortest first: runs under max_long_contact frames where the ball goes straight
+           from or to the other team (a gap of at most max_handover frames on one side): a defender
+           reaching in on the ball handler (SportsMOT v_BgwzTUxJaeU_c012 at 20.3 s: a USA defender's
+           box on Russia's contested catch for 1.0 s; v_00HRwkvvjtQ_c003 at 43.9 s: two Kentucky
+           boxes for 0.7 s on Wichita State's drive). Shortest first, forming the runs again after
+           each: in a scramble the real holder's runs alternate with the opponent's, and are
+           themselves between two opponent runs until the flicker around them is gone.
         """
-        runs = []                                   # [team, first index, last index]
-        for i, st in enumerate(stretches):
-            if runs and runs[-1][0] == st["team"] and st["start"] - stretches[runs[-1][2]]["end"] <= self.max_gap:
-                runs[-1][2] = i
-            else:
-                runs.append([st["team"], i, i])
+        def team_runs(kept):
+            runs = []                               # [team, first index, last index] into kept
+            for i, st in enumerate(kept):
+                if runs and runs[-1][0] == st["team"] and st["start"] - kept[runs[-1][2]]["end"] <= self.max_gap:
+                    runs[-1][2] = i
+                else:
+                    runs.append([st["team"], i, i])
+            return runs
+
+        def between(kept, runs):
+            """(span, gap before, gap after, first, last) for each run between two runs of the other team."""
+            out = []
+            for k in range(1, len(runs) - 1):
+                team, a, b = runs[k]
+                before, after = runs[k - 1], runs[k + 1]
+                if before[0] != after[0] or before[0] == team:
+                    continue
+                gap_in = kept[a]["start"] - kept[before[2]]["end"]
+                gap_out = kept[after[1]]["start"] - kept[b]["end"]
+                if gap_in <= self.max_gap and gap_out <= self.max_gap:
+                    same = kept[before[2]]["holder"] == kept[after[1]]["holder"]
+                    out.append((kept[b]["end"] - kept[a]["start"], gap_in, gap_out, a, b, same))
+            return out
+
         drop = set()
-        for k in range(1, len(runs) - 1):
-            team, a, b = runs[k]
-            before, after = runs[k - 1], runs[k + 1]
-            if before[0] != after[0] or before[0] == team:
-                continue
-            span = stretches[b]["end"] - stretches[a]["start"]
-            gaps_ok = (stretches[a]["start"] - stretches[before[2]]["end"] <= self.max_gap
-                       and stretches[after[1]]["start"] - stretches[b]["end"] <= self.max_gap)
-            same_holder = stretches[before[2]]["holder"] == stretches[after[1]]["holder"]
-            if gaps_ok and (span < self.max_flyby or (same_holder and span < self.max_contact)):
+        for span, _, _, a, b, same in between(stretches, team_runs(stretches)):
+            if span < self.max_flyby or (same and span < self.max_contact):
                 drop.update(range(a, b + 1))
+        stretches = [st for i, st in enumerate(stretches) if i not in drop]
+        while True:
+            contact = [(span, a, b) for span, gap_in, gap_out, a, b, _ in between(stretches, team_runs(stretches))
+                       if span < self.max_long_contact and min(gap_in, gap_out) <= self.max_handover]
+            if not contact:
+                break
+            _, a, b = min(contact)
+            del stretches[a:b + 1]
+        runs = team_runs(stretches)
         # The clip starts in the middle of play: a run that short at the very start, before the other
         # team holds the ball, is taken as a fly-by too (SportsMOT 4r8QL: red P8 for one frame at
         # 0.2 s, then white #15 dribbling up the court, read as a steal). Only if the other team then
@@ -103,10 +135,10 @@ class PassDetector:
         if len(runs) > 1:
             (_, a, b), (_, c, d) = runs[0], runs[1]
             span = lambda i, j: stretches[j]["end"] - stretches[i]["start"]
-            if (span(a, b) < self.max_flyby and span(c, d) >= self.max_flyby and c not in drop
+            if (span(a, b) < self.max_flyby and span(c, d) >= self.max_flyby
                     and stretches[c]["start"] - stretches[b]["end"] <= self.max_gap):
-                drop.update(range(a, b + 1))
-        return [st for i, st in enumerate(stretches) if i not in drop]
+                del stretches[a:b + 1]
+        return stretches
 
     def holder_stretches(self, holders, player_teams, positions, touches=(), ball_conf=None):
         """
@@ -192,8 +224,9 @@ class PassDetector:
                       Not the holder's jersey color in the frame: with a defender pressed against
                       the ball handler, the defender's jersey fills the crop.
         positions:    per frame {player ID: (x, y) metres} (drawers.positions_by_frame)
-        shots:        shot events (ShotDetector.detect): a change of holder across a shot is a
-                      rebound or an inbound, not a pass or a turnover; stretches a shot marks to
+        shots:        shot events (ShotDetector.detect): a change of holder across a shot, or
+                      from a missed shot up to its rebound, is a rebound or an inbound, not a pass
+                      or a turnover; stretches a shot marks to
                       "ignore" (the ball rising past a box, contested touches) aren't possessions
         touches:      quick catch-and-pass touches (find_touches)
         player_tracks: per frame boxes, to skip "passes" between two tracks on one player
@@ -217,6 +250,11 @@ class PassDetector:
         events = []
         stretches = self.holder_stretches(holders, player_teams, positions, touches, ball_conf)
         shot_frames = [e["frame"] for e in shots if e["type"] == "shot"]
+        # From a missed shot to its rebound the ball is loose: touches at the rim and tips are no
+        # passes or steals (SportsMOT v_00HRwkvvjtQ_c005 at 13.5 s: a shooter's teammate held the
+        # ball under the rim before the defensive rebound; v_BgwzTUxJaeU_c008 at 4.0 s: two
+        # one-frame touches after the miss)
+        loose = [(e["shot"], e["frame"]) for e in shots if e["type"] == "rebound"]
         ignore = {k for e in shots if e["type"] == "shot" for k in e.get("ignore", [])}
         stretches = [st for st in stretches if (st["holder"], st["start"]) not in ignore]
         for k, (a, b) in enumerate(zip(stretches, stretches[1:])):
@@ -224,6 +262,8 @@ class PassDetector:
             if a["holder"] == b["holder"] or b["start"] - a["end"] - in_flight > self.max_gap:
                 continue
             if any(a["start"] <= f <= b["start"] for f in shot_frames):
+                continue
+            if any(s < b["start"] <= r for s, r in loose):
                 continue
             if is_dead(dead, a["end"] - 1, b["start"]):
                 continue

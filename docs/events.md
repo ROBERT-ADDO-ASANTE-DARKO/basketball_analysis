@@ -52,6 +52,7 @@ Checked on contact sheets: the new frames are mostly the real ball (dribbles, in
 - **Fly-bys are dropped:** the other team "holding" the ball for under 0.6 s between two holders of one team is the ball flying past. In video_2 a kick-out pass flew past two navy defenders.
 - **At the start of the clip,** a hold under 0.6 s before the other team has the ball counts as a fly-by too, if that team then keeps it at least 0.6 s. Nothing before it shows who had the ball. In two SportsMOT clips a one-frame touch at 0.2 s read as a steal by the team bringing the ball up. Without the last condition, video_4's pass #1 → #35 went, because the ball flew past a defender in between.
 - **Defender contact is dropped:** if the same player holds the ball before and after, an opponent "holding" it for up to 1 s in between is a defender in contact (video_4: red P5 for 0.7 s in the middle of white #21's dribble).
+- **Longer contact is dropped too:** an opponent "holding" the ball for under 1.2 s between two holders of one team, when the ball goes straight to or from that team (at most 0.25 s with nobody holding it on one side). The shortest such hold goes first, and then the runs are formed again: in a scramble the real holder's short holds alternate with the opponent's. Only after the fly-bys above are removed, all at once as before: removing them one by one changed a rebound in a scramble under the basket (Women's World Cup c004 at 26 s). Examples: a USA defender reaching in on Russia's contested catch for 1.0 s (c012 at 20.3 s), and two Kentucky boxes for 0.7 s on Wichita State's drive (NCAA c003 at 43.9 s).
 - **A shot rising past a teammate's box:** a short stretch that starts the very frame the previous one ends, right before a shot attempt, is the shot in flight (video_4: #21's shot passed white #9). The shooter is the previous holder.
 - **Team from the player identity,** not the jersey in the frame.
 
@@ -77,6 +78,7 @@ For each change of holder in the cleaned stretches:
 | Rule | Why |
 |---|---|
 | No shot attempt in between | Then it's a rebound or an inbound, not a pass or turnover. This is what separates a missed shot and a defensive rebound from a turnover. |
+| Not between a missed shot and its rebound | The ball is loose: a touch at the rim, a tip, or a hold while the ball is still near the hoop isn't a pass or a steal. |
 | The ball isn't dead | Between a basket and the inbound nothing counts ([below](#from-a-basket-to-the-inbound)). |
 | At most 1.5 s with nobody holding the ball | Longer gaps are loose balls or out of bounds. |
 | Not the same player | Two tracks can sit on one player for a while (video_3: two boxes on Harden). If the passer's box at the release and the receiver's at the catch overlap at IoU ≥ 0.3, it's one person. The nearest frame with each box is used, because duplicate boxes often take turns. But if both boxes are there and apart (IoU under 0.1) in at least 3 frames in the second before the release, and again in the second after the catch, they're two people meeting for a **handoff**. In the test clips, duplicate boxes never pass both halves of that. |
@@ -147,6 +149,20 @@ The four SportsMOT clips ([stats_roadmap.md](stats_roadmap.md#8-testing-on-longe
 **Fixed after:** c003's offensive rebound at 25.3 s went to #10, who got the pass out, instead of the shooter (P12, Australia's #15), who rebounded her own miss under the basket. Her 0.44 s hold, ball up by the rim, was too short to split the attempt, so the attempt ran past it and the rebound rule looked only after it. A hold between the attempt's frames near the hoop now counts as the rebound ([above](#shots-makes-and-rebounds)). Nothing else changes in the eight clips.
 
 c003 has a ball in 59% of frames instead of 75%, mostly because of the wall disc.
+
+**The other 11 clips** were then run too. Two of them had a steal between a missed shot and its rebound. In NCAA c005 at 13.5 s, a teammate of the shooter held the ball for 0.44 s while it was still by the rim, and then the defense rebounded it. In USA vs Russia c008 at 4.0 s, there were two one-frame touches after the miss, then a 1.5 m "pass" to the rebounder. The rebound rule already treated these holds as part of the attempt, but the pass rules didn't. Now a change of holder from a missed shot up to its rebound isn't a pass or a turnover ([above](#passes-and-turnovers)). Those two steals and the pass are gone, and nothing else changes in the 19 clips.
+
+The other suspect steals in the new clips:
+
+| Clip, time | Shown | What happens | Cause | Fix |
+|---|---|---|---|---|
+| NCAA c003, 37.1 s and 40.0 s | Steal by Kentucky #1, a pass to "#32", and a steal back by #23 | Wichita State's #23 passes to #32 and gets it back; the shot clock runs on (34 → 31) | A box on Kentucky's #2 jumped onto Wichita State's #32 at the cut at 32.5 s, and all of it was labelled Kentucky | The number-change boundary needs the exact number ([player_identity.md](player_identity.md#2-split-tracks-where-they-jump-to-another-player)) |
+| NCAA c003, 43.6–45.4 s | Steal by Kentucky, a pass and a steal back | Wichita State's #11 drives into two defenders; the shot clock runs on | Two Kentucky boxes "held" it for 0.7 s, then 0.8 s loose | Longer contact rule ([above](#possession-cleaned)) |
+| USA vs Russia c012, 20.3–21.3 s | Steal by USA P33, steal back by Russia's #7 | Russia's #4 passes to #7; a USA defender reaches in on the catch; the shot clock runs on (9 → 7) | The defender's box "held" it for 1.0 s | Longer contact rule |
+
+**Now:** c003 has #32 as one Wichita State player for the whole clip, and the passes #23 → #32 → #23. c012 has the pass #4 → #7 and an assist on #7's basket. As a side effect, USA vs Russia c008's basket at 11.4 s goes to Russia's #14 instead of an unknown player. Nothing else changes in the 19 clips. Tracking over the 15 clips: IDF1 0.733 (0.730), HOTA 0.624 (0.623); c003 IDF1 0.891 (0.866).
+
+**Still open:** NCAA c011's steal by Kentucky #1 at 12.0 s is false (Wichita State's #23 passes to #0, who scores, with the shot clock running on), but the ball is loose on both sides of that hold, so the contact rule doesn't take it.
 
 ## Limitations
 

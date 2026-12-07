@@ -246,6 +246,11 @@ class PlayerIdentifier:
             SportsMOT 4r8QL: 1.7 s of white #5 tinted by red #13, then the box swapped onto red #13.
             Left as one red run reading "5", the white run before it looked like the same player
             tinted (same_number) and was absorbed, and the whole track became white.
+            The run must read the neighbor's exact number at least min_swap_crops times before the
+            change: a partial view isn't enough. SportsMOT v_00HRwkvvjtQ_c003: a box on Kentucky #2
+            (reading "2") jumped onto Wichita State #32 at a cut; "2" taken as a partial "32" moved
+            the boundary back 25 s, to where the box had gone from #44 to #2, and the 12 s on white
+            #32 became Kentucky.
             """
             differs = lambda x, y: x not in y and y not in x
             near = 2 * self.min_swap_crops
@@ -258,7 +263,8 @@ class PlayerIdentifier:
                     if n < self.min_swap_crops or not own or differs(own[0][1], theirs):
                         continue
                     j = next((j for j, (_, x) in enumerate(own) if differs(x, theirs)), None)
-                    if j is None or j < self.min_swap_crops or sum(differs(x, theirs) for _, x in own[j:]) < self.min_swap_crops:
+                    if (j is None or sum(x == theirs for _, x in own[:j]) < self.min_swap_crops
+                            or sum(differs(x, theirs) for _, x in own[j:]) < self.min_swap_crops):
                         continue
                     a[2] = b[1] = (own[j - 1][0] + own[j][0] + 1) // 2
                     break
