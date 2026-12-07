@@ -16,7 +16,7 @@ from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame,
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
 from events import PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
-from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
+from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, wrong_end_share, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
 DEFAULT_BALL_MODEL = "models/model.pt"
 # Ball detector per kind of footage (docs/ball_detector.md): model.pt for our own clips, where the
@@ -49,23 +49,33 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # Map each frame onto the court and drop tracks of people who are off it (crowd, bench, crew)
     court_keypoint_detector = CourtKeypointDetector("models/court_keypoints.pt")
     court_keypoints = court_keypoint_detector.get_court_keypoints(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "court_keypoints.pkl"))
+    hoop_boxes = HoopDetector("models/model.pt").get_hoop_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "hoop_boxes.pkl"))
+    # On a court the model reads the wrong end of (SportsMOT's NCAA clips), only mappings the hoop
+    # confirms are trusted; the rest are carried from them along the camera's motion
+    wrong_end = wrong_end_share(court_keypoints, hoop_boxes, video_frames[0].shape)
+    verified_only = wrong_end > 0.2
+    if verified_only:
+        print(f"Court mapping: {wrong_end:.0%} of the frames read the wrong end of the court; only fits the hoop confirms are used")
     # player_tracks: a stretch where every player jumps at once is a wrong mapping, not movement
-    # Doubtful frames are read flipped too: on some courts the model only knows an end on one side
-    flipped_keypoints = court_keypoint_detector.get_flipped_keypoints(video_frames, court_keypoints, read_from_stub=True, stub_path=os.path.join(stub_dir, "court_keypoints_flipped.pkl"))
-    court_keypoints = choose_keypoints(court_keypoints, flipped_keypoints, video_frames[0].shape)
-    court_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, player_tracks=player_tracks)
+    # Doubtful frames are read flipped too: on some courts the model only knows an end on one side,
+    # and on SportsMOT's NCAA court it confidently reads the wrong end, which the hoop shows
+    flipped_keypoints = court_keypoint_detector.get_flipped_keypoints(video_frames, court_keypoints, hoop_boxes, read_from_stub=True,
+                                                                      stub_path=os.path.join(stub_dir, "court_keypoints_flipped.pkl"))
+    court_keypoints = choose_keypoints(court_keypoints, flipped_keypoints, video_frames[0].shape, hoop_boxes)
+    # Gaps between fits are filled along the camera's motion, measured from the image
+    camera_motion = get_camera_motion(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "camera_motion.pkl"))
+    court_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, player_tracks=player_tracks, hoop_boxes=hoop_boxes,
+                                                camera_motion=camera_motion, max_carry=int(round(2 * fps)), verified_only=verified_only)
 
     # Ball: keep several candidates per frame, drop ones that stay still in the world (a bottle by
     # the baseline, a ball lying out of bounds, a spot in the crowd; camera motion compensated with
     # the court homographies), pick the best path through the rest, then fill short gaps
     ball_candidates = ball_tracker.get_ball_candidates(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, f"ball_candidates{ball_tag}.pkl"))
-    hoop_boxes = HoopDetector("models/model.pt").get_hoop_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "hoop_boxes.pkl"))
     ball_candidates = ball_tracker.remove_crowd_candidates(ball_candidates, player_tracks, court_homographies, hoop_boxes,
                                                              frame_width=video_frames[0].shape[1])
     ball_candidates = ball_tracker.remove_static_candidates(ball_candidates, player_tracks, court_homographies)
     # Again with the camera's motion measured from the image, which holds off the floor too (a disc
     # painted on the wall behind the bench in SportsMOT), remembering static spots for 3 s
-    camera_motion = get_camera_motion(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "camera_motion.pkl"))
     ball_candidates = ball_tracker.remove_static_candidates(ball_candidates, player_tracks, camera_motion, memory=int(round(3 * fps)),
                                                            hoop_boxes=hoop_boxes)
     ball_tracks = ball_tracker.select_ball(ball_candidates, player_tracks)
@@ -149,7 +159,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
 
     # Speed and distance covered per player, from foot positions on the court. Only frames with
     # their own homography fit are used (max_hold=0): a held one drifts during camera pans.
-    fresh_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, max_hold=0, player_tracks=player_tracks)
+    fresh_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, max_hold=0, player_tracks=player_tracks,
+                                                hoop_boxes=hoop_boxes, verified_only=verified_only)
     speed_estimator = SpeedAndDistanceEstimator(fps)
     speed_and_distance = speed_estimator.estimate(court_positions(player_tracks, fresh_homographies), player_tracks)
 

@@ -34,10 +34,22 @@ The centre circle also gets a basketball (orange with black seams). The court is
 
 - **Players:** the smoothed court positions from `SpeedAndDistanceEstimator` (see [speed_and_distance.md](speed_and_distance.md)), so the dots don't jitter, and the minimap agrees with the speed and distance shown.
 - **Referees:** the same estimator, run on the referee tracks.
-- **Fallback:** where a track has no smoothed position, it uses the raw foot position mapped with the homography, including one held over from an earlier frame. That covers segments shorter than 0.5 s and frames far from any fresh homography fit, so dots don't blink out during camera pans.
+- **Fallback:** where a track has no smoothed position, it uses the raw foot position mapped with the homography, including one carried from a nearby frame along the camera's motion ([below](#the-wrong-end-of-the-court)). That covers segments shorter than 0.5 s and frames far from any fresh homography fit, so dots don't blink out during camera pans.
 - **Off the court:** positions slightly outside the court are clamped to the panel's edge.
 
 The code is in `drawers/minimap_drawer.py`: `positions_by_frame()` merges the two sources, and `MinimapDrawer` draws the panel. The court lines come from `court_keypoints.court_lines()`.
+
+## The wrong end of the court
+
+On SportsMOT's NCAA court (Kentucky vs Wichita State), the court keypoint model confidently reads the wrong end. It takes the blue half-disc painted beyond the free-throw line for the area under the rim, so the left end becomes the right one, with 8–11 keypoints at confidence 0.7 or more. The whole minimap sat at the far basket, and the off-court filters removed real referees and players. The fit itself looks fine: it keeps left-right order and depth, so neither confidence nor the earlier checks catch it.
+
+**The hoop does.** It stands straight above its rim's point on the floor, so with the right mapping that point lands below the detected hoop in the image. On the clips mapped right it's within 1.5 hoop widths sideways (median 0.1–1.0). With the wrong end it's about 11 widths away. `hoop_mismatch()` in `court_keypoints/homography.py` checks this, against a hoop detected at confidence 0.5 or more, with a limit of 3 widths:
+
+1. **A fit that fails it is dropped,** and the frame is also read flipped (`get_flipped_keypoints`), which finds the right end in about two frames in three on the NCAA court. `choose_keypoints()` leaves out sets that fail it.
+2. **Gaps are filled along the camera's motion** (`tracking/camera_motion.py`): each frame without a fit takes the nearest good homography, at most 2 s away, moved with the camera's measured pan and zoom. A carried homography that fails the hoop check isn't used. Before, the last fit was held for 0.5 s only.
+3. **On a court the model misreads,** only fits the hoop confirms are used. This applies when over 20% of the frames whose own fit can be checked fail it: 21–100% on the six NCAA clips, at most 1% on the FIBA clips and video_1–3, and 14% on video_4's first 20 s, whose ends the model mixes up on one side only (the flipped frame handles that). Without a hoop in view, a fit on such a court can't be trusted: in NCAA c007 a pan across half court read as the far end for 0.3 s, and carrying that spread it over 2 s.
+
+**Result:** no frame of the 15 SportsMOT clips and video_1–3 fails the hoop check, and 93–100% of frames have a mapping (NCAA c008: 966 of 972). NCAA c001 loses its first 3 s, where no hoop is in view to confirm a fit. On the NCAA clips, passes have plausible lengths (before: 25.9 m and 28.6 m), three shots change from 2 to 3 points, real referees and players are no longer removed as off the court (c011's tracking recall 0.80 → 0.86), and three shots that showed no points (2 or 3) now do. Tracking over the 15 clips: MOTA 0.879 (0.875), IDF1 0.732 (0.733), HOTA 0.625 (0.624). The FIBA clips and video_4 keep their events (some P labels are renumbered).
 
 ## Settings
 
@@ -56,4 +68,5 @@ The top centre was chosen because the scoreboards and channel logos in these cli
 
 - **The ball is not shown.** The detector boxes the ball in the image, but the homography maps points on the floor. A ball in the air would land in the wrong place, often metres away.
 - **Only what the camera sees:** players outside the camera's view aren't tracked, so they're missing from the minimap. In video_1, for example, the minimap shows the players on the half of the court the camera is following.
+- **A misread court without a hoop in view** gets no positions after 2 s from the last confirmed fit (NCAA c001's first 3 s). The 20% threshold for a misread court has a thin margin on both sides (NCAA c007 21%, video_4's first 20 s 14%).
 - **Same errors as the tracks:** a swap the identity step misses swaps the dots too, and far-side positions are noisier than near-side ones.
