@@ -14,7 +14,8 @@ the ball were false (docs/scene_cuts.md). The score graphic is the official reco
 4. Each shot the ball tracking found is checked against the rises (apply_score_changes):
    - a shot followed by a rise is a make, worth the rise, by the team whose score rose; if the
      shooter is on the other team, the shooter becomes that team's last ball holder before the shot
-   - a "make" with no rise is a miss, if the graphic was readable after it
+   - a "make" with no rise is a miss, if the graphic was readable after it, and gets the rebound
+     the shot detector found for it
    - a rise with no shot is a basket the tracking missed: counted for the team, shooter unknown
 """
 import json
@@ -194,10 +195,18 @@ def apply_score_changes(events, changes, sides, stretches, readable, fps, start,
                 e["made"] = False
                 e["score"] = "no change"
                 notes.append(f"{(e['frame'] + start) / fps:5.1f} s  shot: made -> missed (the score didn't change)")
+                # Its rebound, found by the shot detector but held back for a make (SportsMOT
+                # v_00HRwkvvjtQ_c011 at 15.2 s: Kentucky picks up the loose ball after the miss)
+                if e.get("rebound"):
+                    out.append(dict(e["rebound"], recovered=True))
         out.append(e)
     # A make has no rebound
     made_frames = {e["frame"] for e in out if e["type"] == "shot" and e["made"]}
     out = [e for e in out if not (e["type"] == "rebound" and e.get("shot") in made_frames)]
+    # Nor is a recovered rebound a hold set aside as a defender contesting a later shot (video_4 at
+    # 15.4 s: Texas #9 at the ball while Ohio State rebounded the 14.3 s miss and scored at 16.3 s)
+    contested = {k for e in out if e["type"] == "shot" for k in e.get("ignore", [])}
+    out = [e for e in out if not (e.get("recovered") and (e["player"], e["frame"]) in contested)]
     for c, team, frame in unseen:
         out.append({"type": "shot", "frame": frame, "end": frame, "shooter": None, "team": team, "made": True,
                     "points": c["points"], "release": frame, "ignore": [], "xy": None, "score": "unseen"})

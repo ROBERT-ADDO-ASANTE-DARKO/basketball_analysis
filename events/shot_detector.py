@@ -273,9 +273,11 @@ class ShotDetector:
         return events
 
     def _add_rebound(self, events, a, shooter, made, stretches, ignore):
-        """After a miss, the first holder within rebound_s: offensive for the shooter's team, defensive otherwise."""
-        if made:
-            return
+        """
+        After a miss, the first holder within rebound_s: offensive for the shooter's team, defensive
+        otherwise. After a make it's kept on the shot (events[-1]) as "rebound", for when the score
+        graphic shows the make was a miss (events/score_graphic.py).
+        """
         # A hold inside the attempt counts too, between its frames near the hoop: a rebound caught
         # under the basket and held up by the rim joins the attempt when it's shorter than a real
         # possession (SportsMOT c003 at 25.3 s: Australia's shooter rebounded her own miss and passed
@@ -291,5 +293,9 @@ class ShotDetector:
         after = [s for s in after if not (s["holder"] == shooter["holder"] and s["start"] <= prev_frame(s) + 1)]
         if after and after[0]["team"] is not None:
             r = after[0]
-            events.append({"type": "rebound", "frame": r["start"], "player": r["holder"], "team": r["team"],
-                           "offensive": r["team"] == shooter["team"], "shot": a["start"]})
+            rebound = {"type": "rebound", "frame": r["start"], "player": r["holder"], "team": r["team"],
+                       "offensive": r["team"] == shooter["team"], "shot": a["start"]}
+            if made:
+                events[-1]["rebound"] = rebound
+            else:
+                events.append(rebound)

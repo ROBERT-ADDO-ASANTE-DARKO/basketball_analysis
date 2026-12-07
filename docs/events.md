@@ -164,7 +164,7 @@ The other suspect steals in the new clips:
 
 **Now:** c003 has #32 as one Wichita State player for the whole clip, and the passes #23 → #32 → #23. c012 has the pass #4 → #7 and an assist on #7's basket. As a side effect, USA vs Russia c008's basket at 11.4 s goes to Russia's #14 instead of an unknown player. Nothing else changes in the 19 clips. Tracking over the 15 clips: IDF1 0.733 (0.730), HOTA 0.624 (0.623); c003 IDF1 0.891 (0.866).
 
-**Still open:** in that NCAA c011 scrum, Wichita State's #0 goes on to score at 15.2 s, but his ball is held under Kentucky labels (#1, then P16, whose box moved from Kentucky #15 onto #0 at about 14.4 s). So Kentucky still gains the ball at 13.3 s, and the basket goes to Kentucky's P16. Fixing that needs the identity split placed at the tracker's real switch, not where the defender's jersey starts to fill the torso patch.
+**Still open:** in that NCAA c011 scrum, Wichita State's #0 shoots at 15.2 s and misses, and Kentucky picks up the loose ball (the shot clock resets, the score stays 11–10). The ball was held under Kentucky labels: #1, then P16, whose box moved from Kentucky #15 onto #0 at about 14.4 s. So Kentucky still gains the ball at 13.3 s, and the shot is P16's. It used to count as a Kentucky basket; the score graphic now makes it a miss ([score_graphic.md](score_graphic.md#results)), but Kentucky's rebound counts as offensive. Fixing the shooter needs the identity split placed at the tracker's real switch, not where the defender's jersey starts to fill the torso patch.
 
 ## Limitations
 
