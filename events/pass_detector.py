@@ -17,7 +17,8 @@ from .dead_ball import is_dead
 
 class PassDetector:
     def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_long_contact_s=1.2, max_handover_s=0.25, max_same_iou=0.3, min_hold_conf=0.2,
-                 clear_conf=0.5, min_clear_frames=2, min_seen_share=0.8, min_apart_frames=3, min_clear_hold=3, min_clear_share=0.3):
+                 clear_conf=0.5, min_clear_frames=2, min_seen_share=0.8, min_apart_frames=3, min_clear_hold=3, min_clear_share=0.3,
+                 max_relabel_s=0.5, relabel_iou=0.5, max_missing_frames=2):
         self.fps = fps
         self.max_gap = int(round(max_gap_s * fps))
         # A steal keeps the ball: the new team must hold on this long (nobody holding it in between
@@ -60,6 +61,12 @@ class PassDetector:
         # A "pass" between two players closer than this is more likely the holder detection switching
         # between two players fighting over the ball than a real pass
         self.min_pass_m = min_pass_m
+        # A "stealer" whose box appeared at most max_relabel_s before the catch, continuing an
+        # opponent's box (IoU at least relabel_iou, up to max_missing_frames apart), is that
+        # opponent under a new identity (_relabelled)
+        self.max_relabel = int(round(max_relabel_s * fps))
+        self.relabel_iou = relabel_iou
+        self.max_missing = max_missing_frames
 
     @staticmethod
     def stretches(holders, player_teams):
@@ -217,6 +224,35 @@ class PassDetector:
                 return later["start"] - stretches[k]["start"]
         return None                          # kept to the end of the clip: can't tell how long
 
+    def _relabelled(self, player_tracks, player_teams, b, team):
+        """
+        Is the "stealer" b just an opponent's box under a new label? Their box appears at most
+        max_relabel_s before the catch, in the place an opponent's (a player of team, the team that
+        had the ball) was in the frames just before, and that opponent's box is gone: one tracked
+        box whose player identity changed, while the ball stayed with the same person. A real
+        stealer's box is on screen before they take the ball. SportsMOT v_00HRwkvvjtQ_c011 at
+        13.2 s: in a scrum under the basket, the box on Wichita State #0, who had just caught a
+        pass, went on as Kentucky #1 (the tracker moved onto #1 a second later).
+        """
+        catch, pid = b["start"], b["holder"]
+        start = catch
+        while start > 0 and catch - start < self.max_relabel:
+            back = next((f for f in range(start - 1, max(-1, start - 1 - self.max_missing), -1) if pid in player_tracks[f]), None)
+            if back is None:
+                break
+            start = back
+        else:
+            return False                     # on screen for longer: an ordinary box
+        if start == 0 or pid not in player_tracks[start]:
+            return False
+        box = player_tracks[start][pid]
+        for f in range(start - 1, max(-1, start - 1 - self.max_missing), -1):
+            for other, other_box in player_tracks[f].items():
+                if (player_teams.get(other) == team and other not in player_tracks[start]
+                        and self._iou(box, other_box) >= self.relabel_iou):
+                    return True
+        return False
+
     def detect(self, holders, player_teams, positions, shots=(), touches=(), player_tracks=None, ball_conf=None, dead=(), flights=()):
         """
         holders:      per frame the player ID holding the ball, or None (BallPossessionDetector.detect)
@@ -281,6 +317,8 @@ class PassDetector:
             else:
                 kept = self._kept(stretches, k + 1)
                 if kept is not None and kept < self.min_keep:
+                    continue
+                if player_tracks is not None and self._relabelled(player_tracks, player_teams, b, a["team"]):
                     continue
                 kind = "turnover"
             events.append({"type": kind, "from": a["holder"], "to": b["holder"], "team": a["team"],

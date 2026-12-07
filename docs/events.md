@@ -84,6 +84,7 @@ For each change of holder in the cleaned stretches:
 | Not the same player | Two tracks can sit on one player for a while (video_3: two boxes on Harden). If the passer's box at the release and the receiver's at the catch overlap at IoU ≥ 0.3, it's one person. The nearest frame with each box is used, because duplicate boxes often take turns. But if both boxes are there and apart (IoU under 0.1) in at least 3 frames in the second before the release, and again in the second after the catch, they're two people meeting for a **handoff**. In the test clips, duplicate boxes never pass both halves of that. |
 | A teammate at least 1 m away: a **pass** | Closer is the holder detection switching in a scramble. |
 | An opponent who keeps the ball at least 1 s: a **turnover** and a **steal** | A real steal keeps the ball; otherwise it's flicker between a ball handler and a defender in contact. |
+| The stealer's box isn't an opponent's under a new label | If the stealer's box appeared at most 0.5 s before the catch, where an opponent's box was in the frame before (IoU ≥ 0.5, up to 2 frames apart) and that box is gone, it is one tracked box whose player identity changed. The ball stayed with the same person. A real stealer's box is on screen before they take the ball. |
 
 ## Overlays
 
@@ -159,10 +160,11 @@ The other suspect steals in the new clips:
 | NCAA c003, 37.1 s and 40.0 s | Steal by Kentucky #1, a pass to "#32", and a steal back by #23 | Wichita State's #23 passes to #32 and gets it back; the shot clock runs on (34 → 31) | A box on Kentucky's #2 jumped onto Wichita State's #32 at the cut at 32.5 s, and all of it was labelled Kentucky | The number-change boundary needs the exact number ([player_identity.md](player_identity.md#2-split-tracks-where-they-jump-to-another-player)) |
 | NCAA c003, 43.6–45.4 s | Steal by Kentucky, a pass and a steal back | Wichita State's #11 drives into two defenders; the shot clock runs on | Two Kentucky boxes "held" it for 0.7 s, then 0.8 s loose | Longer contact rule ([above](#possession-cleaned)) |
 | USA vs Russia c012, 20.3–21.3 s | Steal by USA P33, steal back by Russia's #7 | Russia's #4 passes to #7; a USA defender reaches in on the catch; the shot clock runs on (9 → 7) | The defender's box "held" it for 1.0 s | Longer contact rule |
+| NCAA c011, 12.0–13.3 s | Steal by Kentucky #1 | Wichita State's #23 passes to #0, who drives under the basket; the shot clock runs on | In the scrum the box on #0 went on as Kentucky #1 at 13.2 s (the tracker moved onto #1 about a second later) | Relabelled-box rule ([above](#passes-and-turnovers)) |
 
 **Now:** c003 has #32 as one Wichita State player for the whole clip, and the passes #23 → #32 → #23. c012 has the pass #4 → #7 and an assist on #7's basket. As a side effect, USA vs Russia c008's basket at 11.4 s goes to Russia's #14 instead of an unknown player. Nothing else changes in the 19 clips. Tracking over the 15 clips: IDF1 0.733 (0.730), HOTA 0.624 (0.623); c003 IDF1 0.891 (0.866).
 
-**Still open:** NCAA c011's steal by Kentucky #1 at 12.0 s is false (Wichita State's #23 passes to #0, who scores, with the shot clock running on), but the ball is loose on both sides of that hold, so the contact rule doesn't take it.
+**Still open:** in that NCAA c011 scrum, Wichita State's #0 goes on to score at 15.2 s, but his ball is held under Kentucky labels (#1, then P16, whose box moved from Kentucky #15 onto #0 at about 14.4 s). So Kentucky still gains the ball at 13.3 s, and the basket goes to Kentucky's P16. Fixing that needs the identity split placed at the tracker's real switch, not where the defender's jersey starts to fill the torso patch.
 
 ## Limitations
 
