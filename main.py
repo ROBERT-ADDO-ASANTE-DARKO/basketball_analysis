@@ -152,8 +152,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
         print("Hidden ball handlers:", ", ".join(f"{before[c['player']]} is also {before[c['as']]} ({c['start'] / fps:.1f}-{c['end'] / fps:.1f} s)" for c in carries))
         holders, player_tracks, players, player_assignment = join_hidden_carries(carries, holders, player_tracks, players, player_assignment)
         player_teams = {pid: info["team"] for pid, info in players.items()}
-    labels = player_labels(players)                 # "#23": short, for the video
-    names = player_labels(players, roster)          # "#23 Jane Doe" with a roster: console and CSV
+    labels = player_labels(players, roster, last_name=True)   # "#23" or "#23 Doe": the video and charts
+    names = player_labels(players, roster)                    # "#23 Jane Doe" with a roster: console and CSV
     # A "hold" in which the ball just flies past the player isn't one (ball_possession/flight.py)
     flights = find_flights(holders, ball_tracks, ball_detected, player_tracks, court_homographies, fps)
     for a, b in flights:

@@ -817,10 +817,11 @@ class PlayerIdentifier:
         return tracks, joined, assignment
 
 
-def player_labels(players, roster=None):
+def player_labels(players, roster=None, last_name=False):
     """
     {player ID: label}: "#12" for a player whose number was read, else "P" and the player ID. With a
-    roster (jersey_numbers.roster), the name follows the number: "#12 Jane Doe".
+    roster (jersey_numbers.roster), the name follows the number: "#12 Jane Doe", or "#12 Doe" with
+    last_name (the video, where labels sit under the players).
     """
     names = (roster or {}).get("players", {})
     labels = {}
@@ -829,5 +830,7 @@ def player_labels(players, roster=None):
             labels[pid] = f"P{pid}"
             continue
         name = names.get(info.get("team"), {}).get(info["number"])
+        if name and last_name:
+            name = name.split(" ", 1)[-1]          # "Willie Cauley-Stein" -> "Cauley-Stein"
         labels[pid] = f"#{info['number']} {name}" if name else f"#{info['number']}"
     return labels

@@ -94,7 +94,7 @@ Without the 75% check, the rule fired wrongly earlier in the same track: at 11.3
 - c001: Kentucky "#8" for 3.9 s. One of its two tracks is Kentucky #2, whose blurred "2" reads as an "8"; it joined #2. The other became unnumbered.
 - c003 Kentucky "#14", c008 Wichita State "#2" and Kentucky "#28" became unnumbered players. "28" would go to #2, but the real #2 is on screen at the same time.
 
-No events changed; IDF1 over the 15 clips 0.736 → 0.737. Names appear in the console, the events list and the stats CSV ("#23 Fred VanVleet"); the video keeps the short "#23".
+No events changed; IDF1 over the 15 clips 0.736 → 0.737. Full names appear in the console, the events list and the stats CSV ("#23 Fred VanVleet"). The video shows the number and last name under each player and in the panels ("#23 VanVleet"); players without a number keep "P16".
 
 ### 5. Join pieces that continue each other
 
