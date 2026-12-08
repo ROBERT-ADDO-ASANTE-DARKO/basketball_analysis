@@ -90,6 +90,12 @@ In NCAA c011 the box on Wichita State #0 turned "Kentucky" at 13.2 s, with Kentu
 
 Without the 75% check, the rule fired wrongly earlier in the same track: at 11.3–12.2 s, where the frames were 95% white, it moved #0's frames to Kentucky #15.
 
+**A roster, if there is one.** `configs/rosters.json` lists each game's players from its box score (the numbers worn in that game), keyed by the pipeline's teams, with a map from videos to games (`jersey_numbers/roster.py`). With a roster, a piece's number must be on its team's roster. Partial views ("4" of #44) still support the full number. Any other reading is a misreading: it counts for the one roster number inside it ("28" for #2) and is dropped if there are none or several. On the six NCAA clips (Kentucky vs Wichita State, 2014, from ESPN's box score), all four numbers that weren't on the roster went:
+- c001: Kentucky "#8" for 3.9 s. One of its two tracks is Kentucky #2, whose blurred "2" reads as an "8"; it joined #2. The other became unnumbered.
+- c003 Kentucky "#14", c008 Wichita State "#2" and Kentucky "#28" became unnumbered players. "28" would go to #2, but the real #2 is on screen at the same time.
+
+No events changed; IDF1 over the 15 clips 0.736 → 0.737. Names appear in the console, the events list and the stats CSV ("#23 Fred VanVleet"); the video keeps the short "#23".
+
 ### 5. Join pieces that continue each other
 
 A player lost for a moment, in a crowd or at the frame edge, comes back under a new track ID, usually without a readable number. `PlayerIdentifier.join` joins player B to player A when:

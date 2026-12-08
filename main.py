@@ -13,7 +13,7 @@ from speed_and_distance import SpeedAndDistanceEstimator
 from ball_possession import BallPossessionDetector, find_flights, find_hidden_carries, join_hidden_carries
 from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, print_stats, write_stats_csv
 from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame, spacing_by_frame
-from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, read_jersey_numbers, player_labels
+from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, load_roster, read_jersey_numbers, player_labels
 from events import PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
 from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, wrong_end_share, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
@@ -132,7 +132,12 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # reader trained on Roboflow crops; its readings count from confidence 0.9 (docs/player_identity.md)
     readings = read_jersey_numbers(video_frames, player_tracks, number_boxes, ParseqNumberReader(),
                                    read_from_stub=True, stub_path=os.path.join(stub_dir, "number_readings_parseq.pkl"))
-    player_tracks, players, player_assignment, _ = PlayerIdentifier(fps, min_conf=0.9).identify(
+    # The game's roster, if configured (configs/rosters.json): numbers off it are misreadings, and
+    # players get their names in the console and the CSV
+    roster = load_roster(input_video_path)
+    if roster:
+        print(f"Roster: {roster['game']} ({', '.join(f'team {t} {n}' for t, n in sorted(roster['teams'].items()))})")
+    player_tracks, players, player_assignment, _ = PlayerIdentifier(fps, min_conf=0.9, roster=roster and roster["players"]).identify(
         video_frames, player_tracks, readings, team_assigner, court_homographies)
 
     # Ball possession, first pass: the player nearest the ball in each frame (cleaned up below,
@@ -147,15 +152,16 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
         print("Hidden ball handlers:", ", ".join(f"{before[c['player']]} is also {before[c['as']]} ({c['start'] / fps:.1f}-{c['end'] / fps:.1f} s)" for c in carries))
         holders, player_tracks, players, player_assignment = join_hidden_carries(carries, holders, player_tracks, players, player_assignment)
         player_teams = {pid: info["team"] for pid, info in players.items()}
-    labels = player_labels(players)
+    labels = player_labels(players)                 # "#23": short, for the video
+    names = player_labels(players, roster)          # "#23 Jane Doe" with a roster: console and CSV
     # A "hold" in which the ball just flies past the player isn't one (ball_possession/flight.py)
     flights = find_flights(holders, ball_tracks, ball_detected, player_tracks, court_homographies, fps)
     for a, b in flights:
-        print(f"Not a hold by {labels[holders[a]]}: the ball in flight ({a / fps:.1f}-{b / fps:.1f} s)")
+        print(f"Not a hold by {names[holders[a]]}: the ball in flight ({a / fps:.1f}-{b / fps:.1f} s)")
         holders[a:b] = [None] * (b - a)
     # Saved for scoring against ground truth (training/eval_sportsmot.py); not read back by the pipeline
     save_stub(os.path.join(stub_dir, "player_tracks_identified.pkl"), {"tracks": player_tracks, "players": players})
-    print_identities(players, labels, player_tracks, fps)
+    print_identities(players, names, player_tracks, fps)
 
     # Speed and distance covered per player, from foot positions on the court. Only frames with
     # their own homography fit are used (max_hold=0): a held one drifts during camera pans.
@@ -217,14 +223,14 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     holders, holder_teams, dead_ball_teams = dead_ball_holders(dead, holders, player_teams)
     team_possession = possession_detector.team_possession(dead_ball_teams)
     possession_shares = possession_detector.possession_share(team_possession)
-    print_possession_summary(holders, holder_teams, possession_shares[-1], fps, labels)
+    print_possession_summary(holders, holder_teams, possession_shares[-1], fps, names)
 
     # Pressure on the ball handler, team spacing, and how each gained possession crosses half court
     pressure = pressure_by_frame(holders, player_teams, player_positions)
     spacing = spacing_by_frame(player_positions, player_teams)
     possession_events = possessions(team_possession, holders, player_teams, player_positions, events, fps, dead=dead)
     events = sorted(events + possession_events, key=event_frame)
-    print_events(events, labels, fps)
+    print_events(events, names, fps)
     referee_positions = positions_by_frame(referee_estimates, court_positions(referee_tracks, court_homographies), len(video_frames))
 
     # Draw player, referee and ball tracks on video frames
@@ -245,9 +251,9 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
                                                                   player_positions, holders, holder_teams)
     add_event_stats(player_stats, team_stats, events)
     add_team_metrics(player_stats, team_stats, pressure, spacing, team_possession, possession_events, fps)
-    print_stats(player_stats, team_stats, labels=labels)
+    print_stats(player_stats, team_stats, labels=names)
     output_base = os.path.splitext(output_video_path)[0]
-    write_stats_csv(player_stats, output_base + "_stats.csv", players)
+    write_stats_csv(player_stats, output_base + "_stats.csv", players, names if roster else None)
     draw_team_heatmaps(player_positions, player_assignment, court_colors, player_tracks_drawer.team_colors, output_base + "_heatmaps.png",
                        league=league)
     draw_shot_chart(events, court_colors, player_tracks_drawer.team_colors, labels, output_base + "_shot_chart.png",
@@ -326,9 +332,13 @@ def print_identities(players, labels, player_tracks, fps):
     for frame_num, tracks in enumerate(player_tracks):
         for pid in tracks:
             frames.setdefault(pid, []).append(frame_num)
+    # "#23 Jane Doe" with a roster: the number right-aligned as before, the names in a column
+    width = max((len(labels[p].partition(" ")[2]) for p in players), default=0)
     for pid in sorted(players, key=lambda p: (players[p]["number"] is None, players[p]["team"] or 0, labels[p])):
         info, f = players[pid], frames[pid]
-        print(f"  {labels[pid]:>4}  Team {info['team']}  tracks {', '.join(map(str, info['tracks']))}  "
+        number, _, name = labels[pid].partition(" ")
+        label = f"{number:>4} {name:<{width}}" if width else f"{number:>4}"
+        print(f"  {label}  Team {info['team']}  tracks {', '.join(map(str, info['tracks']))}  "
               f"{f[0] / fps:.1f}-{(f[-1] + 1) / fps:.1f} s ({len(f) / fps:.1f} s on screen)")
 
 

@@ -1,0 +1,40 @@
+{
+  "_help": "Player names per game, from the game's box score (the numbers worn in that game). 'teams' and 'players' are keyed by the pipeline's team: 1 is the lighter jersey. 'videos' maps input videos (file name without extension) to a game. Used by jersey_numbers/roster.py: numbers off a team's roster are misreadings, and names are shown in the console and the stats CSV (docs/player_identity.md).",
+  "games": {
+    "ncaa-2014-03-23-kentucky-wichita-state": {
+      "source": "ESPN box score, gameId 400548706: 2014 NCAA Tournament, Midwest third round, St. Louis. Kentucky 78, Wichita State 76. Players who appeared.",
+      "teams": {"1": "Wichita State", "2": "Kentucky"},
+      "players": {
+        "1": {
+          "0": "Chadrack Lufile",
+          "3": "Evan Wessel",
+          "11": "Cleanthony Early",
+          "12": "Darius Carter",
+          "15": "Nick Wiggins",
+          "20": "Kadeem Coleby",
+          "23": "Fred VanVleet",
+          "31": "Ron Baker",
+          "32": "Tekele Cotton"
+        },
+        "2": {
+          "1": "James Young",
+          "2": "Aaron Harrison",
+          "3": "Jarrod Polson",
+          "5": "Andrew Harrison",
+          "15": "Willie Cauley-Stein",
+          "22": "Alex Poythress",
+          "30": "Julius Randle",
+          "44": "Dakari Johnson"
+        }
+      }
+    }
+  },
+  "videos": {
+    "v_00HRwkvvjtQ_c001": "ncaa-2014-03-23-kentucky-wichita-state",
+    "v_00HRwkvvjtQ_c003": "ncaa-2014-03-23-kentucky-wichita-state",
+    "v_00HRwkvvjtQ_c005": "ncaa-2014-03-23-kentucky-wichita-state",
+    "v_00HRwkvvjtQ_c007": "ncaa-2014-03-23-kentucky-wichita-state",
+    "v_00HRwkvvjtQ_c008": "ncaa-2014-03-23-kentucky-wichita-state",
+    "v_00HRwkvvjtQ_c011": "ncaa-2014-03-23-kentucky-wichita-state"
+  }
+}

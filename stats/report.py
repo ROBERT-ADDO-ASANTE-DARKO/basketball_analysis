@@ -5,10 +5,11 @@ import os
 from .player_stats import COURT_ZONES, SPEED_ZONES
 
 
-def write_stats_csv(player_stats, output_path, players=None):
+def write_stats_csv(player_stats, output_path, players=None, names=None):
     """
     One row per player; times in seconds, distances in metres, speeds in km/h.
     players: {player ID: {"number", "tracks"}} from jersey_numbers.PlayerIdentifier, if available.
+    names: {player ID: "#23 Jane Doe"} (jersey_numbers.player_labels with a roster): adds a name column.
     """
     players = players or {}
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
@@ -19,12 +20,13 @@ def write_stats_csv(player_stats, output_path, players=None):
                *[f"{name}_seconds" for name, _, _ in SPEED_ZONES], *[f"{zone}_seconds" for zone in COURT_ZONES]]
     with open(output_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["player_id", "number", "team", "tracks", *columns])
+        writer.writerow(["player_id", "number", *(["name"] if names else []), "team", "tracks", *columns])
         for pid, s in sorted(player_stats.items()):
             info = players.get(pid, {})
             row = dict({k: 0 for k in columns}, **s,
                        max_speed_kmh=s["max_speed"] * 3.6)
-            writer.writerow([pid, info.get("number") or "", s["team"] if s["team"] is not None else "",
+            name = (names or {}).get(pid, "").partition(" ")[2] if info.get("number") else ""
+            writer.writerow([pid, info.get("number") or "", *([name] if names else []), s["team"] if s["team"] is not None else "",
                              " ".join(map(str, info.get("tracks", [])))] + ["" if row[c] is None else round(row[c], 2) for c in columns])
 
 

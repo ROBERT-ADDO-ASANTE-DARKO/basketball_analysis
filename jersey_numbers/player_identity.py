@@ -20,6 +20,8 @@ from collections import Counter, defaultdict
 import cv2
 import numpy as np
 
+from .roster import roster_counts
+
 from utils import read_stub, save_stub
 
 
@@ -110,7 +112,7 @@ def _merge_runs(runs):
     return merged
 
 
-def _best_number(counts, min_direct=1):
+def _best_number(counts, min_direct=1, allowed=None):
     """
     (number, support) best supported by reading counts {text: n}.
 
@@ -118,9 +120,12 @@ def _best_number(counts, min_direct=1):
     view: a player seen side-on shows only one digit of #77, and it is read, correctly, as "7".
     So one-digit readings also support a two-digit number containing that digit, as long as the
     two-digit number was read directly at least min_direct times. Ties go to the two-digit number.
+    allowed: if given (a roster), only these numbers can win; other readings only support them.
     """
     best, best_support = None, 0
     for text, n in counts.items():
+        if allowed is not None and text not in allowed:
+            continue
         support = n
         if len(text) == 2:
             if n < min_direct:
@@ -163,8 +168,10 @@ class PlayerIdentifier:
     def __init__(self, fps, min_conf=0.7, team_window_s=0.5, min_team_run_s=0.5, max_occlusion_s=1.0,
                  crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2,
                  join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5, handover_s=0.25,
-                 min_digit_run=10, min_teammate_reads=20):
+                 min_digit_run=10, min_teammate_reads=20, roster=None):
         self.fps = fps
+        # {team: {number: name}} (jersey_numbers.roster): a piece's number must be on its team's roster
+        self.roster = {team: set(numbers) for team, numbers in (roster or {}).items()}
         self.join_gap = join_gap_s * fps              # longest gap between two pieces that are joined
         self.join_base_m = join_base_m                # distance allowed across a join: base + speed x gap
         self.join_speed = join_speed
@@ -507,11 +514,15 @@ class PlayerIdentifier:
     def _piece(self, tid, frames, team, reads):
         counts = Counter(text for _, text in reads)
         number = None
-        if counts:
+        allowed = self.roster.get(team)
+        # With a roster, readings off it are misreadings: they count for the one roster number inside
+        # them, or not at all (NCAA c008: Kentucky "#28" for 19.6 s, where Kentucky has #2 and no #28)
+        scored = roster_counts(counts, allowed) if allowed else counts
+        if scored:
             # A two-digit number needs 3 readings of its own to collect partial views: 2 stray "10"s
             # on a navy player showing only a "0" (video_2) aren't enough to name them #10
-            text, n = _best_number(counts, min_direct=3)
-            if n >= self.min_number_reads and n >= self.min_number_share * len(reads):
+            text, n = _best_number(scored, min_direct=3, allowed=allowed)
+            if text is not None and n >= self.min_number_reads and n >= self.min_number_share * len(reads):
                 number = text
         return {"track": tid, "frames": frames, "team": team, "number": number, "reads": counts}
 
@@ -806,6 +817,17 @@ class PlayerIdentifier:
         return tracks, joined, assignment
 
 
-def player_labels(players):
-    """{player ID: label}: "#12" for a player whose number was read, else "P" and the player ID."""
-    return {pid: f"#{info['number']}" if info.get("number") is not None else f"P{pid}" for pid, info in players.items()}
+def player_labels(players, roster=None):
+    """
+    {player ID: label}: "#12" for a player whose number was read, else "P" and the player ID. With a
+    roster (jersey_numbers.roster), the name follows the number: "#12 Jane Doe".
+    """
+    names = (roster or {}).get("players", {})
+    labels = {}
+    for pid, info in players.items():
+        if info.get("number") is None:
+            labels[pid] = f"P{pid}"
+            continue
+        name = names.get(info.get("team"), {}).get(info["number"])
+        labels[pid] = f"#{info['number']} {name}" if name else f"#{info['number']}"
+    return labels
