@@ -50,7 +50,7 @@ The console lists every correction, and the events list marks shots "(score grap
 |---|---|---|
 | c007, 5.2 s, Kentucky three | made | missed: the shot clock resets at 6.6 s and the score stays 6–7. Kentucky's offensive rebound after a scramble with Wichita State's #32 replaces a steal from #32 |
 | c007, 8.4 s, Kentucky putback | made | made, confirmed (6 → 8 at 10.8 s) |
-| c011, 15.2 s, Wichita State's #0 | made by Kentucky's P16 | missed: Kentucky picks up the loose ball and the shot clock resets. The shooter is still Kentucky's P16, so Kentucky's rebound counts as offensive ([events.md](events.md#sportsmot-clips)) |
+| c011, 15.2 s, Wichita State's #0 | made by Kentucky's P16 | missed: Kentucky picks up the loose ball and the shot clock resets. The shooter was still Kentucky's P16 until the identity fixes gave the shot to #0 ([events.md](events.md#sportsmot-clips)) |
 
 c001, c003, c005 and c008: nothing to correct.
 
@@ -60,5 +60,5 @@ c001, c003, c005 and c008: nothing to correct.
 - **Reassigned shooters are a guess:** the scoring team's last ball holder, or unknown if nobody on that team held it in the last 3 s (video_4 at 16.3 s).
 - **Baskets the tracking missed have no shooter or position,** so they count for the team only and don't appear on the shot chart.
 - **A make turned into a miss gets the rebound the shot detector found for it** (it looks after makes too, and keeps the result on the shot). Not if that hold was set aside as a defender contesting a later shot (video_4 at 15.4 s).
-- **A miss keeps its shooter:** the graphic only names the team for makes. A shot labelled with the wrong team stays wrong if it missed (c011 at 15.2 s).
+- **A miss keeps its shooter:** the graphic only names the team for makes. A shot labelled with the wrong team stays wrong if it missed (c011 at 15.2 s, until an identity fix).
 - **2 vs 3 points come from the graphic** for confirmed makes. A rise of 3 could also be a two plus a free throw read together. Misses still use the court position.

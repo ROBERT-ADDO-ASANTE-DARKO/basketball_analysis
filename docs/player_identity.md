@@ -35,7 +35,7 @@ The detector and our digit reader were trained on Modal by `training/train_jerse
 - Boxes that fit no track, or more than one (overlapping players), are skipped.
 - **Crops get 10% margin** around the box. On video_2, compared with a tight crop, this gave 408 instead of 339 confident readings at the same 97% accuracy; 20–30% margins and square crops were worse.
 - Only readings with confidence ≥ 0.9 count (PARSeq; it was 0.7 with our digit reader).
-- Readings are cached in `stubs/<video>/number_readings_parseq.pkl`. They depend on the cached tracks, so delete this file if the tracks stub changes.
+- Readings are cached in `stubs/<video>/number_readings_parseq.pkl`, one per number box. Which track a number sits on is worked out again on every run, and numbers that newly fit one track are read and added. The cache used to keep readings per track, checked only by the number of frames. In NCAA c011 it kept readings from before the court mapping was fixed: track 16 had been dropped as off the court then, so Wichita State #0's "0" went to the Kentucky box overlapping him, and the box on #0 got no number.
 
 ### 2. Split tracks where they jump to another player
 
@@ -78,6 +78,17 @@ A piece is a stretch of one track showing one person. Its team is the team of it
 Pieces with the same team and number become one player, as long as they overlap by no more than 2 frames: two people on one team can't wear the same number at the same time. When pieces conflict, the piece with more readings keeps the number and the other becomes an unnumbered player.
 
 Pieces without a number each stay a player of their own here; step 5 joins those that continue another piece.
+
+**A color-only switch moves to the handover.** A track that goes to the other team at a change of jersey color, with no number read before the change, changes player where a box of the first team takes that player over. This applies if:
+- that box's piece starts at most 1 s later, and the two boxes meet there (centres at most half the box height apart);
+- the player has no other box in between;
+- the frames moved are the other team's color less than 75% of the time.
+
+Boxes swap players where they meet. The color changes earlier, when the opponent closes in and fills the torso patch. The piece and the box that takes over become one player if one of them has no number; left to step 5, the jersey check at the handover would refuse it.
+
+In NCAA c011 the box on Wichita State #0 turned "Kentucky" at 13.2 s, with Kentucky #1 pressed against him. It only moved onto #1 when another box took #0 at 14.0 s. #0's hold in between went to #1, and so did #0's shot at 15.2 s (with the cache fix above; before it, the shot went to P16, a Kentucky box). Now the pass goes #23 → #0, the shot is #0's, and Kentucky's rebound is defensive.
+
+Without the 75% check, the rule fired wrongly earlier in the same track: at 11.3–12.2 s, where the frames were 95% white, it moved #0's frames to Kentucky #15.
 
 ### 5. Join pieces that continue each other
 

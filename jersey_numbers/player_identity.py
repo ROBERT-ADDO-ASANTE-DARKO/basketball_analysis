@@ -36,40 +36,55 @@ def read_jersey_numbers(video_frames, player_tracks, number_boxes, reader, pad=0
     The crop color (median Lab of the number crop) is the jersey around the number: a much surer
     sign of the team than the torso patch, which for a player seen side-on is often background.
 
-    The readings depend on the tracks, so the stub is only valid with the same tracks stub.
+    The stub keeps the reading of each number box, not of each track: which track a number sits on
+    is worked out again on every run, so the readings stay right when the tracks change (tracks
+    dropped as off-court depend on the court mapping). Boxes that become readable (one owner) are
+    read and added to the stub. It used to keep readings per track, checked only by the number of
+    frames: SportsMOT v_00HRwkvvjtQ_c011 kept readings from before the court mapping was fixed, when
+    track 16 had been dropped, so Wichita State #0's "0" went to the Kentucky box overlapping him.
     """
-    readings = read_stub(read_from_stub, stub_path)
-    if readings is not None and len(readings) == len(player_tracks):
-        return readings
-    crops, owners = [], []
+    def owner_of(box, players):
+        x1, y1, x2, y2 = box[:4]
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        owner = [tid for tid, p in players.items()
+                 if p["bbox"][0] <= cx <= p["bbox"][2]
+                 and p["bbox"][1] + torso[0] * (p["bbox"][3] - p["bbox"][1]) <= cy
+                 <= p["bbox"][1] + torso[1] * (p["bbox"][3] - p["bbox"][1])]
+        return owner[0] if len(owner) == 1 else None
+
+    cached = read_stub(read_from_stub, stub_path)
+    # {(frame, box index): (text, conf, color)}. A stub of the old per-track kind is read again.
+    by_box = dict(cached["boxes"]) if isinstance(cached, dict) and cached.get("frames") == len(player_tracks) else {}
+    crops, keys = [], []
     for frame_num, (boxes, players) in enumerate(zip(number_boxes, player_tracks)):
-        frame = video_frames[frame_num]
-        H, W = frame.shape[:2]
-        for x1, y1, x2, y2, _ in boxes:
-            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-            owner = [tid for tid, p in players.items()
-                     if p["bbox"][0] <= cx <= p["bbox"][2]
-                     and p["bbox"][1] + torso[0] * (p["bbox"][3] - p["bbox"][1]) <= cy
-                     <= p["bbox"][1] + torso[1] * (p["bbox"][3] - p["bbox"][1])]
-            if len(owner) != 1:
+        H, W = video_frames[frame_num].shape[:2]
+        for k, box in enumerate(boxes):
+            if (frame_num, k) in by_box or owner_of(box, players) is None:
                 continue
+            x1, y1, x2, y2 = box[:4]
             # A little margin around the box reads better than a tight crop (more confident readings,
             # same accuracy): the training crops show some shirt around the digits
             px, py = pad * (x2 - x1), pad * (y2 - y1)
             a, b = int(max(0, x1 - px)), int(max(0, y1 - py))
             c, d = int(min(W, x2 + px)), int(min(H, y2 + py))
             if c - a < 2 or d - b < 2:
+                by_box[(frame_num, k)] = None
                 continue
-            crops.append(frame[b:d, a:c])
-            owners.append((frame_num, owner[0]))
+            crops.append(video_frames[frame_num][b:d, a:c])
+            keys.append((frame_num, k))
+    if crops or not isinstance(cached, dict):
+        for key, crop, (text, conf) in zip(keys, crops, reader.read(crops) if crops else []):
+            color = np.median(cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0).astype(np.float32)
+            by_box[key] = (text, conf, color)
+        save_stub(stub_path, {"frames": len(player_tracks), "boxes": by_box})
 
     readings = [{} for _ in player_tracks]
-    for (frame_num, tid), crop, (text, conf) in zip(owners, crops, reader.read(crops)):
-        # Two boxes on one player (a number on the front and the shorts, say): keep the surer one
-        if conf > readings[frame_num].get(tid, ("", -1.0))[1]:
-            color = np.median(cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0).astype(np.float32)
-            readings[frame_num][tid] = (text, conf, color)
-    save_stub(stub_path, readings)
+    for frame_num, (boxes, players) in enumerate(zip(number_boxes, player_tracks)):
+        for k, box in enumerate(boxes):
+            tid, read = owner_of(box, players), by_box.get((frame_num, k))
+            # Two boxes on one player (a number on the front and the shorts, say): keep the surer one
+            if tid is not None and read is not None and read[1] > readings[frame_num].get(tid, ("", -1.0))[1]:
+                readings[frame_num][tid] = read
     return readings
 
 
@@ -537,6 +552,86 @@ class PlayerIdentifier:
         return ({i: renumber[pid] for i, pid in assignment.items()},
                 {renumber[pid]: info for pid, info in players.items()})
 
+    def _move_to_handovers(self, pieces, piece_player, players, player_tracks, readings, torso_teams, crop_teams, max_meet=0.5):
+        """
+        A track that goes from player P to the other team at a change of jersey color alone (no
+        number read before the change) changes player where a box of P's team takes P over: a
+        piece of P's team (not another number) starting at most max_occlusion later, where the two
+        boxes meet (centers at most max_meet of the track's box height apart), with P not seen in
+        between, and the frames moved mostly but not clearly (under min_team_purity) the other
+        team's color. Boxes swap players where they meet; the jersey color changes earlier, when the
+        opponent closes in and fills the torso patch. P's piece often has no number of its own yet
+        (it joins P later, by court position), so the new box is found by team, not by player.
+        SportsMOT v_00HRwkvvjtQ_c011: the box on Wichita State #0 turned "Kentucky" at 13.2 s, with
+        Kentucky #1 pressed against him, but went on to #1 only when another box took #0 at 14.0 s;
+        #0's hold in between went to #1, and #0's shot at 15.2 s with it. The piece and the box that
+        takes over become one player when one has no number. Changes pieces, piece_player and
+        players in place.
+        """
+        def meets(f, t, u):
+            """Do the boxes of tracks t and u meet in frame f?"""
+            a, b = player_tracks[f].get(t), player_tracks[f].get(u)
+            if a is None or b is None:
+                return False
+            (x1, y1, x2, y2), (u1, v1, u2, v2) = a["bbox"], b["bbox"]
+            return math.hypot((x1 + x2 - u1 - u2) / 2, (y1 + y2 - v1 - v2) / 2) <= max_meet * (y2 - y1)
+
+        by_track = defaultdict(list)
+        for i, p in enumerate(pieces):
+            by_track[p["track"]].append(i)
+        frames_of = defaultdict(set)
+        for i, p in enumerate(pieces):
+            frames_of[piece_player[i]] |= set(p["frames"])
+        for tid, idx in by_track.items():
+            idx.sort(key=lambda i: pieces[i]["frames"][0])
+            for i, j in zip(idx, idx[1:]):
+                p1, p2 = pieces[i], pieces[j]
+                if p1["team"] is None or p2["team"] is None or p1["team"] == p2["team"]:
+                    continue
+                pid, end = piece_player[i], p1["frames"][-1]
+                number = players[pid]["number"]
+                later = sorted((q["frames"][0], k) for k, q in enumerate(pieces)
+                               if q["track"] != tid and q["team"] == p1["team"]
+                               and end < q["frames"][0] <= end + self.max_occlusion
+                               and (number is None or players[piece_player[k]]["number"] in (None, number))
+                               and meets(q["frames"][0], tid, q["track"]))
+                if not later:
+                    continue
+                start = later[0][0]
+                if any(end < f < start for f in frames_of[pid]):
+                    continue
+                move = [f for f in p2["frames"] if f < start]
+                if not move or len(move) == len(p2["frames"]):
+                    continue
+                if any(tid in readings[f] and readings[f][tid][1] >= self.min_conf for f in move):
+                    continue
+                # Only a doubtful color change: the opponent's jersey in less than min_team_purity of
+                # the votes (number crops weighted as in _track_teams). A clean one is a real swap.
+                votes = Counter()
+                for f in move:
+                    crop, torso = crop_teams[f].get(tid), torso_teams[f].get(tid)
+                    if crop is not None:
+                        votes[crop] += self.crop_weight
+                    elif torso is not None:
+                        votes[torso] += 1
+                if votes and votes[p2["team"]] >= self.min_team_purity * sum(votes.values()):
+                    continue
+                p1["frames"] = p1["frames"] + move
+                p2["frames"] = [f for f in p2["frames"] if f >= start]
+                frames_of[pid] |= set(move)
+                # The new box goes on with the same person: one player, if one of the two has no
+                # number. Left to join(), the jersey check at the handover would refuse it, since
+                # the opponent's jersey fills the old box there.
+                other = piece_player[later[0][1]]
+                keep, drop = (pid, other) if players[other]["number"] is None else (other, pid)
+                if (keep != drop and players[drop]["number"] is None
+                        and len(frames_of[keep] & frames_of[drop]) <= self.max_overlap_frames):
+                    for k in piece_player:
+                        if piece_player[k] == drop:
+                            piece_player[k] = keep
+                    frames_of[keep] |= frames_of.pop(drop)
+                    del players[drop]
+
     # --- everything -----------------------------------------------------------------------------
 
     def identify(self, video_frames, player_tracks, readings, team_assigner, homographies=None):
@@ -558,6 +653,7 @@ class PlayerIdentifier:
 
         pieces = self.split_tracks(player_tracks, readings, torso_teams, crop_teams)
         piece_player, players = self.merge(pieces)
+        self._move_to_handovers(pieces, piece_player, players, player_tracks, readings, torso_teams, crop_teams)
 
         tracks = [{} for _ in player_tracks]
         assignment = [{} for _ in player_tracks]
