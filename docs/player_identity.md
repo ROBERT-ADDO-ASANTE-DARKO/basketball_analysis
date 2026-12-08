@@ -90,11 +90,29 @@ In NCAA c011 the box on Wichita State #0 turned "Kentucky" at 13.2 s, with Kentu
 
 Without the 75% check, the rule fired wrongly earlier in the same track: at 11.3–12.2 s, where the frames were 95% white, it moved #0's frames to Kentucky #15.
 
-**A roster, if there is one.** `configs/rosters.json` lists each game's players from its box score (the numbers worn in that game), keyed by the pipeline's teams, with a map from videos to games (`jersey_numbers/roster.py`). With a roster, a piece's number must be on its team's roster. Partial views ("4" of #44) still support the full number. Any other reading is a misreading: it counts for the one roster number inside it ("28" for #2) and is dropped if there are none or several. On the six NCAA clips (Kentucky vs Wichita State, 2014, from ESPN's box score), all four numbers that weren't on the roster went:
-- c001: Kentucky "#8" for 3.9 s. One of its two tracks is Kentucky #2, whose blurred "2" reads as an "8"; it joined #2. The other became unnumbered.
-- c003 Kentucky "#14", c008 Wichita State "#2" and Kentucky "#28" became unnumbered players. "28" would go to #2, but the real #2 is on screen at the same time.
+**A roster, if there is one.** `configs/rosters.json` lists each game's players with the numbers worn, keyed by the pipeline's teams, with a map from videos to games (`jersey_numbers/roster.py`). It covers all 15 SportsMOT clips:
+- NCAA: Kentucky vs Wichita State, 2014, from ESPN's box score
+- 2018 Women's World Cup final, Australia vs USA, from the box score on Wikipedia
+- 2010 World Championship quarter-final, USA vs Russia, and 2015 FIBA Asia, Philippines vs Palestine, from the tournament squads on Wikipedia (FIBA numbers are fixed for a tournament)
 
-No events changed; IDF1 over the 15 clips 0.736 → 0.737. Full names appear in the console, the events list and the stats CSV ("#23 Fred VanVleet"). The video shows the number and last name under each player and in the panels ("#23 VanVleet"); players without a number keep "P16".
+With a roster, a piece's number must be on its team's roster:
+- one digit that only one roster number contains counts for it: from the side, USA #12 Taurasi shows only the "2", and the USA have no #2
+- one digit that several roster numbers contain stays a partial view ("1" with #10-#15)
+- any other reading is a misreading and is dropped. Not counted for a roster number inside it: a Palestine box read "25" from the Philippines' #25 beside it, and counting that for Palestine's #5 named the wrong player
+
+What changed, checked by eye:
+
+| Clip | Before | After |
+|---|---|---|
+| NCAA c001 | Kentucky "#8" | Kentucky #2 (a blurred "2"), joined by position; the rest unnumbered |
+| NCAA c003, c008 | Kentucky "#14" and "#28", Wichita State "#2" | unnumbered |
+| 2018 c002 | USA "#2" | #12 Taurasi |
+| 2015 FIBA Asia | Palestine "#25" | #4 Haroon, the player the box was on before |
+| 2010 c008, c012, c014 | USA "#1" | unnumbered |
+
+One change is wrong, and the roster can't catch it. In 2010 c014 a box on Russia's #13 (9.3-12.9 s) was already labelled USA by jersey colour. With the "#1" gone, it joins USA #7 Westbrook, and a false steal at 10.8 s reads "stolen by #7" instead of "by P15". Both teams have a #13. No other events changed. IDF1 over the 15 clips 0.736 → 0.736 (0.737 with the NCAA roster alone).
+
+Full names appear in the console, the events list and the stats CSV ("#23 Fred VanVleet"). The video shows the number and last name under each player and in the panels ("#23 VanVleet"); players without a number keep "P16".
 
 ### 5. Join pieces that continue each other
 

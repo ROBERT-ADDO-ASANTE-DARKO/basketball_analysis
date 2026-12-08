@@ -515,8 +515,8 @@ class PlayerIdentifier:
         counts = Counter(text for _, text in reads)
         number = None
         allowed = self.roster.get(team)
-        # With a roster, readings off it are misreadings: they count for the one roster number inside
-        # them, or not at all (NCAA c008: Kentucky "#28" for 19.6 s, where Kentucky has #2 and no #28)
+        # With a roster, readings off it are misreadings and don't count (NCAA c008: Kentucky "#28" for
+        # 19.6 s, where Kentucky has no #28)
         scored = roster_counts(counts, allowed) if allowed else counts
         if scored:
             # A two-digit number needs 3 readings of its own to collect partial views: 2 stray "10"s

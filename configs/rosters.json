@@ -3,7 +3,10 @@
   "games": {
     "ncaa-2014-03-23-kentucky-wichita-state": {
       "source": "ESPN box score, gameId 400548706: 2014 NCAA Tournament, Midwest third round, St. Louis. Kentucky 78, Wichita State 76. Players who appeared.",
-      "teams": {"1": "Wichita State", "2": "Kentucky"},
+      "teams": {
+        "1": "Wichita State",
+        "2": "Kentucky"
+      },
       "players": {
         "1": {
           "0": "Chadrack Lufile",
@@ -27,6 +30,117 @@
           "44": "Dakari Johnson"
         }
       }
+    },
+    "fiba-wwc-2018-final-australia-usa": {
+      "source": "2018 FIBA Women's Basketball World Cup final, 30 Sept 2018, Tenerife: USA 73, Australia 56. Box score on Wikipedia's article on the final (FIBA's game page has no box score), matching the tournament squads.",
+      "teams": {
+        "1": "Australia",
+        "2": "USA"
+      },
+      "players": {
+        "1": {
+          "4": "Jenna O'Hea",
+          "6": "Stephanie Talbot",
+          "7": "Tess Madgen",
+          "8": "Liz Cambage",
+          "9": "Rebecca Allen",
+          "10": "Katie-Rae Ebzery",
+          "11": "Alanna Smith",
+          "12": "Alexandra Bunton",
+          "13": "Eziyoda Magbegor",
+          "14": "Tessa Lavey",
+          "15": "Cayla George",
+          "32": "Sami Whitcomb"
+        },
+        "2": {
+          "4": "Jewell Loyd",
+          "5": "Kelsey Plum",
+          "6": "Sue Bird",
+          "7": "Layshia Clarendon",
+          "8": "Morgan Tuck",
+          "9": "A'ja Wilson",
+          "10": "Breanna Stewart",
+          "11": "Elena Delle Donne",
+          "12": "Diana Taurasi",
+          "13": "Nneka Ogwumike",
+          "14": "Tina Charles",
+          "15": "Brittney Griner"
+        }
+      }
+    },
+    "fiba-wc-2010-qf-usa-russia": {
+      "source": "2010 FIBA World Championship quarter-final, 9 Sept 2010, Istanbul: USA 89, Russia 79. Tournament squads on Wikipedia (FIBA numbers are fixed for a tournament); no game box score found.",
+      "teams": {
+        "1": "USA",
+        "2": "Russia"
+      },
+      "players": {
+        "1": {
+          "4": "Chauncey Billups",
+          "5": "Kevin Durant",
+          "6": "Derrick Rose",
+          "7": "Russell Westbrook",
+          "8": "Rudy Gay",
+          "9": "Andre Iguodala",
+          "10": "Danny Granger",
+          "11": "Stephen Curry",
+          "12": "Eric Gordon",
+          "13": "Kevin Love",
+          "14": "Lamar Odom",
+          "15": "Tyson Chandler"
+        },
+        "2": {
+          "4": "Andrey Vorontsevich",
+          "5": "Evgeny Kolesnikov",
+          "6": "Sergei Bykov",
+          "7": "Vitaly Fridzon",
+          "8": "Alexander Kaun",
+          "9": "Alexey Zhukanenko",
+          "10": "Victor Khryapa",
+          "11": "Anton Ponkrashov",
+          "12": "Sergei Monia",
+          "13": "Dmitry Khvostov",
+          "14": "Evgeny Voronov",
+          "15": "Timofey Mozgov"
+        }
+      }
+    },
+    "fiba-asia-2015-philippines-palestine": {
+      "source": "2015 FIBA Asia Championship, Group B, 23 Sept 2015, Changsha: Palestine 75, Philippines 73. Tournament squads on Wikipedia (FIBA's game page shows no player rows).",
+      "teams": {
+        "1": "Philippines",
+        "2": "Palestine"
+      },
+      "players": {
+        "1": {
+          "1": "Andray Blatche",
+          "5": "Gabe Norwood",
+          "7": "Jayson Castro",
+          "8": "Calvin Abueva",
+          "9": "JC Intal",
+          "11": "Terrence Romeo",
+          "15": "Marc Pingris",
+          "22": "Matt Ganuelas-Rosser",
+          "23": "Sonny Thoss",
+          "25": "Dondon Hontiveros",
+          "33": "Ranidel de Ocampo",
+          "88": "Asi Taulava"
+        },
+        "2": {
+          "4": "Ahmed Haroon",
+          "5": "Shadi Khatib",
+          "6": "Jamal Abu-Shamala",
+          "7": "Ahmed Younis",
+          "8": "Jehad Othman Yaghmour",
+          "9": "Amin Salman",
+          "10": "Imad Qahwash",
+          "11": "Enar Odeh",
+          "12": "Sami Owda",
+          "13": "Sani Sakakini",
+          "14": "Hamza Yousef",
+          "15": "Salim Sakakini"
+        }
+      }
     }
   },
   "videos": {
@@ -35,6 +149,15 @@
     "v_00HRwkvvjtQ_c005": "ncaa-2014-03-23-kentucky-wichita-state",
     "v_00HRwkvvjtQ_c007": "ncaa-2014-03-23-kentucky-wichita-state",
     "v_00HRwkvvjtQ_c008": "ncaa-2014-03-23-kentucky-wichita-state",
-    "v_00HRwkvvjtQ_c011": "ncaa-2014-03-23-kentucky-wichita-state"
+    "v_00HRwkvvjtQ_c011": "ncaa-2014-03-23-kentucky-wichita-state",
+    "v_5ekaksddqrc_c001": "fiba-wwc-2018-final-australia-usa",
+    "v_5ekaksddqrc_c002": "fiba-wwc-2018-final-australia-usa",
+    "v_5ekaksddqrc_c003": "fiba-wwc-2018-final-australia-usa",
+    "v_5ekaksddqrc_c004": "fiba-wwc-2018-final-australia-usa",
+    "v_5ekaksddqrc_c005": "fiba-wwc-2018-final-australia-usa",
+    "v_BgwzTUxJaeU_c008": "fiba-wc-2010-qf-usa-russia",
+    "v_BgwzTUxJaeU_c012": "fiba-wc-2010-qf-usa-russia",
+    "v_BgwzTUxJaeU_c014": "fiba-wc-2010-qf-usa-russia",
+    "v_4r8QL_wglzQ_c001": "fiba-asia-2015-philippines-palestine"
   }
 }

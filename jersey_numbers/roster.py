@@ -28,17 +28,22 @@ def load_roster(video_path, config_path=CONFIG):
 
 def roster_counts(counts, allowed):
     """
-    Reading counts {text: n} for a piece of team with roster numbers `allowed`, cleaned with the roster:
-    - a roster number, or one digit of a two-digit roster number (a partial view), is kept
-    - any other reading is a misreading: it counts for the one roster number inside it ("28" for #2,
-      a stray digit read with it), and is dropped if there are none or several ("13" with both #1 and #3)
+    Reading counts {text: n} for a piece of a team with roster numbers `allowed`, cleaned with the roster:
+    - a roster number is kept
+    - one digit that only one roster number contains is a partial view of it, and counts for it: from
+      the side, USA #12 Diana Taurasi shows only the "2" (SportsMOT 5ekaksddqrc c002 at 7.3 s), and the
+      USA have no #2
+    - one digit that several two-digit roster numbers contain stays a partial view, supporting whichever
+      is read directly (_best_number)
+    - any other reading is a misreading and dropped. Not counted for a roster number inside it ("25" for
+      #5): on SportsMOT 4r8QL a Palestine box read "25" from the Philippines' #25 beside it
     """
     out = {}
     for text, n in counts.items():
-        if text in allowed or (len(text) == 1 and any(len(a) == 2 and text in a for a in allowed)):
-            out[text] = out.get(text, 0) + n
-            continue
-        inside = [a for a in allowed if a != text and a in text]
-        if len(inside) == 1:
-            out[inside[0]] = out.get(inside[0], 0) + n
+        key = text if text in allowed else None
+        if key is None and len(text) == 1:
+            holders = [a for a in allowed if len(a) == 2 and text in a]
+            key = holders[0] if len(holders) == 1 else (text if holders else None)
+        if key is not None:
+            out[key] = out.get(key, 0) + n
     return out
