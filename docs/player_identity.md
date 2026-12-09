@@ -202,6 +202,26 @@ Events that said "P14" now name the player, e.g. c005's 20.4 s miss by #11 Smith
 - **CPU time:** number detection adds about 0.8 s per frame the first time, and PARSeq about 90 ms per number crop (1–3 minutes per clip). Both are cached afterwards.
 - **External code:** PARSeq's code and weights are downloaded from its authors' GitHub repository (`baudm/parseq`) by `torch.hub` on first use and run from the local cache afterwards. It needs `pytorch-lightning` and `nltk` (in `requirements.txt`).
 
+## Fine-tuning the detector with colour augmentation
+
+**Status: tried, not adopted.** The grayscale pass works around a detector that learned only the jersey colours of its training data: it was trained with Ultralytics' default hue shift of 1.5% of the colour wheel. `training/modal_number_detector_colour.py` fine-tuned it from its own weights on the same data (Roboflow's basketball-player-detection-3 v18, number class) with the hue shifted anywhere on the wheel (`hsv_h` 0.5), saturation scaled by 0.1-1.9 (`hsv_s` 0.9, some images nearly gray) and red and blue swapped in half the images (`bgr` 0.5). 50 epochs on an L4.
+
+Test split: mAP50 0.981 → 0.958, precision 0.933 → 0.882, recall 0.954 → 0.951.
+
+Numbers found on each team's torsos (confidence ≥ 0.25, colour frames, every 10th frame), old → new:
+
+| Clip | Team 1 | Team 2 |
+|---|---|---|
+| 2018 c001 (team 1 Australia) | 0 → 12 | 69 → 82 |
+| 2018 c004 (team 1 Australia) | 1 → 23 | 93 → 118 |
+| NCAA c001 (team 1 white) | 301 → 260 | 178 → 171 |
+| 2010 c014 (team 1 USA, white) | 287 → 168 | 56 → 76 |
+| 2015 FIBA Asia (team 1 white) | 189 → 154 | 120 → 147 |
+| video_2 | 48 → 38 | 37 → 23 |
+| video_3 | 42 → 45 | 17 → 20 |
+
+Australia's numbers are found in colour now, though fewer than the grayscale pass finds (19 on c001), and other coloured jerseys gain. But dark numbers on white are lost: USA's in 2010 by 41%. Boxes off any player did not increase. The colour detector with grayscale boxes for a team it hardly reads stays. Untried: a lower learning rate with the default saturation, or adding Australian number boxes from the 2018 clips (pre-labelled by the grayscale pass, one clip held out).
+
 ## Fine-tuning the reader on our clips
 
 **Status: tried, not adopted** (results below). On number crops from our clips that a person can read, the reader trained on Roboflow data alone gets 75% (video_1), 83% (video_2) and 88% (video_3) right. It reads only 40–71% of them with confidence ≥ 0.7. Most failures are a few players:
