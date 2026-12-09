@@ -35,7 +35,9 @@ The detector and our digit reader were trained on Modal by `training/train_jerse
 - Boxes that fit no track, or more than one (overlapping players), are skipped.
 - **Crops get 10% margin** around the box. On video_2, compared with a tight crop, this gave 408 instead of 339 confident readings at the same 97% accuracy; 20–30% margins and square crops were worse.
 - Only readings with confidence ≥ 0.9 count (PARSeq; it was 0.7 with our digit reader).
-- Readings are cached in `stubs/<video>/number_readings_parseq.pkl`, one per number box. Which track a number sits on is worked out again on every run, and numbers that newly fit one track are read and added. The cache used to keep readings per track, checked only by the number of frames. In NCAA c011 it kept readings from before the court mapping was fixed: track 16 had been dropped as off the court then, so Wichita State #0's "0" went to the Kentucky box overlapping him, and the box on #0 got no number.
+- **Numbers are detected in colour and in grayscale.** The detector never saw green numbers on yellow (Australia at the 2018 Women's World Cup) and finds none even at confidence 0.02. In grayscale they are dark digits on a light shirt, which it knows. On every 10th frame of 2018 c001 it found 19 numbers on Australian torsos at 0.25 (none in colour), and USA's stayed found (79, against 69 in colour). Swapped colour channels found 8 and the red channel 16. Grayscale boxes the colour pass missed are added after the colour boxes and cached in `number_boxes_gray.pkl`. The pass takes about 15 minutes a clip on CPU; `training/modal_number_boxes.py` runs it for all videos on Modal GPUs (at most 8 at a time).
+- **Only a team the colour pass hardly reads gets the grayscale readings** (`_choose_readings`). The grayscale boxes also find numbers the colour pass reads well, and on video_4 (no roster) four "2"s from side views of Ohio State's #22 named a Texas piece "#2", which took the assist on #21's basket away from #35. So a team uses the readings from all boxes only if the colour boxes read it on less than a quarter as many player-frames as the other team. That holds for Australia in all five 2018 clips (1-3% against USA's 25-29%) and nowhere else except the last 4 s of video_4 (Ohio State 6%, Texas 46%), where it changes nothing. The console says when it applies.
+- Readings are cached in `stubs/<video>/number_readings_parseq.pkl`, one per number box, with the box's position: a reading whose box moved (grayscale boxes change their indices if that pass changes) is read again. Which track a number sits on is worked out again on every run, and numbers that newly fit one track are read and added. The cache used to keep readings per track, checked only by the number of frames. In NCAA c011 it kept readings from before the court mapping was fixed: track 16 had been dropped as off the court then, so Wichita State #0's "0" went to the Kentucky box overlapping him, and the box on #0 got no number.
 
 ### 2. Split tracks where they jump to another player
 
@@ -71,11 +73,13 @@ This fixes both swaps of #21 and #1 in video_4 (13.7 s and 36 s) and changes not
 
 A piece is a stretch of one track showing one person. Its team is the team of its run. Its number is the best-supported confident reading, if that has at least 3 readings and at least half of the piece's readings.
 
-**Partial views count toward two-digit numbers.** A player seen side-on shows only one digit of a two-digit number, and PARSeq reads it correctly as that digit: video_1's #77 gave five "7"s and four "77"s. So a one-digit reading also supports a two-digit number containing that digit, but only if the two-digit number was read directly at least 3 times. With 2, a navy player showing only a "0", with an arm beside it, became "#10" from two stray readings. Number segmentation (step 2) treats partial views as agreeing too, so they never split a track.
+**Partial views count toward two-digit numbers.** A player seen side-on shows only one digit of a two-digit number, and PARSeq reads it correctly as that digit: video_1's #77 gave five "7"s and four "77"s. So a one-digit reading also supports a two-digit number containing that digit, but only if the two-digit number was read directly at least 3 times, and at least a fifth as often as the digit alone. With 2, a navy player showing only a "0", with an arm beside it, became "#10" from two stray readings. Without the fifth, video_4's Ohio State #3 (30 readings of "3", her number is clear at 6.3 s) became "#35" from 3 readings of "35". Number segmentation (step 2) treats partial views as agreeing too, so they never split a track.
 
 ### 4. Merge pieces into players
 
 Pieces with the same team and number become one player, as long as they overlap by no more than 2 frames: two people on one team can't wear the same number at the same time. When pieces conflict, the piece with more readings keeps the number and the other becomes an unnumbered player.
+
+**An overlap where neither reads the number is a handover** (`_trim_unread_overlaps`). After an ID swap the track that lost a player keeps his number until its readings stop, and the track that took him over gets it from where its piece starts. In NCAA c007 Kentucky #22's last "22" on track 9 is at frame 114 and his first on track 4 at frame 115, but track 9's piece runs to 138 (it ends on the Wichita State player beside him) and track 4's starts at 105. The 34 frames of overlap kept them apart, and #22's rebound and basket (6.9 s, 8.4 s) went to an unnumbered player. When one piece's readings of the number all come before the other's, the shared frames after the first piece's last reading and before the second's first are cut off as unnumbered pieces, and the rest merge. This joins many more pieces in all clips: IDF1 rose on 14 of the 15 SportsMOT clips (2010 c014 0.661 → 0.649), and more events are now credited to numbered players, e.g. NCAA c001's 32.5 s three to #23 VanVleet instead of "P16".
 
 Pieces without a number each stay a player of their own here; step 5 joins those that continue another piece.
 
@@ -175,6 +179,18 @@ See [player_stats.md](player_stats.md).
 **The handover rules** (overlap up to 0.25 s, comparing at the same moment, closest in metres first) and the number-crop rule in step 2 changed only video_4 at 20–30 s: the ball handler there is #35 from 0 to 10 s instead of three players. The other nine stretches and the SportsMOT scores are identical.
 
 What's left on SportsMOT is mostly long pieces many seconds apart (players leaving the view and coming back), which position and time can't bridge, and numbered tracks that spent part of their time on another player.
+
+**Grayscale numbers and the handover trim** (2018 Women's World Cup). IDF1 over the 15 SportsMOT clips: 0.736 before, 0.747 with grayscale readings for every team, 0.802 with the per-team choice, the trim and the partial-view fifth. Between the last two, HOTA 0.634 → 0.670 and ID switches 962 → 1069, as more pieces are joined:
+
+| 2018 clip | Australian players named before | After |
+|---|---|---|
+| c001 | none | #6 Talbot, #9 Allen, #10 Ebzery, #15 George |
+| c002 | #8 Cambage, #9 Allen | + #6 Talbot, #10 Ebzery, #15 George |
+| c003 | #4 O'Hea, #6 Talbot, #8 Cambage, #10 Ebzery | + #15 George |
+| c004 | none | #4 O'Hea, #6 Talbot, #7 Madgen, #8 Cambage, #15 George |
+| c005 | #6 Talbot | + #4 O'Hea, #7 Madgen, #8 Cambage, #11 Smith |
+
+Events that said "P14" now name the player, e.g. c005's 20.4 s miss by #11 Smith from #7 Madgen, and c004's 13.2 s turnover by #4 O'Hea. Australia is still read far less than USA: many of its numbers are small front numbers or blurred, which only a detector trained on such jerseys would find. Before the per-team choice, the grayscale readings also changed other clips. Checked by eye: 2010 c008's 18.7 s basket became a three (right: feet outside the arc, the referee signals three; it stays a three), and 2010 c014's ball handler at 0-4 s became #13 Khvostov (right, but lost with the per-team choice, which keeps the colour readings for Russia).
 
 ## Limitations
 

@@ -127,18 +127,24 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # the jersey number changes), then join the pieces that show the same team and number. From
     # here on player_tracks is keyed by player ID, and each player has one team.
     number_detector = JerseyNumberDetector("models/jersey_number_detector.pt")
-    number_boxes = number_detector.get_number_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "number_boxes.pkl"))
+    # Boxes from the frames in colour and in grayscale (green-on-yellow numbers only show in grayscale)
+    number_boxes, colour_boxes = number_detector.get_number_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "number_boxes.pkl"))
     # Numbers are read by PARSeq (zero-shot, digits only), which reads our clips far better than the
     # reader trained on Roboflow crops; its readings count from confidence 0.9 (docs/player_identity.md)
-    readings = read_jersey_numbers(video_frames, player_tracks, number_boxes, ParseqNumberReader(),
-                                   read_from_stub=True, stub_path=os.path.join(stub_dir, "number_readings_parseq.pkl"))
+    readings, colour_readings = read_jersey_numbers(video_frames, player_tracks, number_boxes, ParseqNumberReader(),
+                                                    read_from_stub=True, stub_path=os.path.join(stub_dir, "number_readings_parseq.pkl"),
+                                                    colour_boxes=colour_boxes)
     # The game's roster, if configured (configs/rosters.json): numbers off it are misreadings, and
     # players get their names in the console and the CSV
     roster = load_roster(input_video_path)
     if roster:
         print(f"Roster: {roster['game']} ({', '.join(f'team {t} {n}' for t, n in sorted(roster['teams'].items()))})")
-    player_tracks, players, player_assignment, _ = PlayerIdentifier(fps, min_conf=0.9, roster=roster and roster["players"]).identify(
-        video_frames, player_tracks, readings, team_assigner, court_homographies)
+    identifier = PlayerIdentifier(fps, min_conf=0.9, roster=roster and roster["players"])
+    player_tracks, players, player_assignment, _ = identifier.identify(
+        video_frames, player_tracks, readings, team_assigner, court_homographies, colour_readings=colour_readings)
+    for team, (rate, other) in sorted(identifier.gray_teams.items()):
+        print(f"Jersey numbers: team {team} read from grayscale too (colour pass reads {rate:.0%} of its player-frames, "
+              f"the other team {other:.0%})")
 
     # Ball possession, first pass: the player nearest the ball in each frame (cleaned up below,
     # once court positions are known). A ball handler hidden behind an opponent who comes out again

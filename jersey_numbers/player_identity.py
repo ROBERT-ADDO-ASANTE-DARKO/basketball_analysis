@@ -26,7 +26,7 @@ from utils import read_stub, save_stub
 
 
 def read_jersey_numbers(video_frames, player_tracks, number_boxes, reader, pad=0.1, torso=(0.05, 0.6),
-                        read_from_stub=False, stub_path=None):
+                        read_from_stub=False, stub_path=None, colour_boxes=None):
     """
     Read every detected number and give it to the player whose torso it sits on.
 
@@ -35,6 +35,8 @@ def read_jersey_numbers(video_frames, player_tracks, number_boxes, reader, pad=0
     overlapping), are skipped: there are plenty of readings, so it's better to skip a doubtful one.
 
     Returns a list with one dict per frame: track_id -> (number text, confidence, crop color).
+    With colour_boxes (per frame, how many of the boxes the colour pass found: the first ones,
+    JerseyNumberDetector), returns (readings from all boxes, readings from the colour boxes only).
     The crop color (median Lab of the number crop) is the jersey around the number: a much surer
     sign of the team than the torso patch, which for a player seen side-on is often background.
 
@@ -57,6 +59,16 @@ def read_jersey_numbers(video_frames, player_tracks, number_boxes, reader, pad=0
     cached = read_stub(read_from_stub, stub_path)
     # {(frame, box index): (text, conf, color)}. A stub of the old per-track kind is read again.
     by_box = dict(cached["boxes"]) if isinstance(cached, dict) and cached.get("frames") == len(player_tracks) else {}
+    # Each reading keeps its box, rounded to pixels: the boxes added by the grayscale pass change their
+    # indices if that pass changes, so a reading whose box moved is dropped and read again. Older
+    # stubs have no boxes; their readings were made from the colour pass only, so the first indices.
+    where = {(f, k): tuple(round(v) for v in box[:4]) for f, boxes in enumerate(number_boxes) for k, box in enumerate(boxes)}
+    coords = cached.get("coords") if isinstance(cached, dict) else None
+    if coords is None:
+        coords = {key: where[key] for key in by_box if key in where}
+    stale = [key for key in by_box if coords.get(key) != where.get(key)]
+    for key in stale:
+        del by_box[key]
     crops, keys = [], []
     for frame_num, (boxes, players) in enumerate(zip(number_boxes, player_tracks)):
         H, W = video_frames[frame_num].shape[:2]
@@ -74,20 +86,25 @@ def read_jersey_numbers(video_frames, player_tracks, number_boxes, reader, pad=0
                 continue
             crops.append(video_frames[frame_num][b:d, a:c])
             keys.append((frame_num, k))
-    if crops or not isinstance(cached, dict):
+    if crops or stale or not isinstance(cached, dict) or "coords" not in cached:
         for key, crop, (text, conf) in zip(keys, crops, reader.read(crops) if crops else []):
             color = np.median(cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0).astype(np.float32)
             by_box[key] = (text, conf, color)
-        save_stub(stub_path, {"frames": len(player_tracks), "boxes": by_box})
+        save_stub(stub_path, {"frames": len(player_tracks), "boxes": by_box,
+                              "coords": {key: where[key] for key in by_box}})
 
-    readings = [{} for _ in player_tracks]
-    for frame_num, (boxes, players) in enumerate(zip(number_boxes, player_tracks)):
-        for k, box in enumerate(boxes):
-            tid, read = owner_of(box, players), by_box.get((frame_num, k))
-            # Two boxes on one player (a number on the front and the shorts, say): keep the surer one
-            if tid is not None and read is not None and read[1] > readings[frame_num].get(tid, ("", -1.0))[1]:
-                readings[frame_num][tid] = read
-    return readings
+    def collect(n_boxes):
+        readings = [{} for _ in player_tracks]
+        for frame_num, (boxes, players) in enumerate(zip(number_boxes, player_tracks)):
+            for k, box in enumerate(boxes[:n_boxes(frame_num)]):
+                tid, read = owner_of(box, players), by_box.get((frame_num, k))
+                # Two boxes on one player (a number on the front and the shorts, say): keep the surer one
+                if tid is not None and read is not None and read[1] > readings[frame_num].get(tid, ("", -1.0))[1]:
+                    readings[frame_num][tid] = read
+        return readings
+
+    readings = collect(lambda f: len(number_boxes[f]))
+    return readings if colour_boxes is None else (readings, collect(lambda f: colour_boxes[f]))
 
 
 def _runs(labels):
@@ -112,14 +129,16 @@ def _merge_runs(runs):
     return merged
 
 
-def _best_number(counts, min_direct=1, allowed=None):
+def _best_number(counts, min_direct=1, allowed=None, min_partial_share=0.2):
     """
     (number, support) best supported by reading counts {text: n}.
 
     A one-digit reading that is one of the digits of a two-digit reading is usually a partial
     view: a player seen side-on shows only one digit of #77, and it is read, correctly, as "7".
     So one-digit readings also support a two-digit number containing that digit, as long as the
-    two-digit number was read directly at least min_direct times. Ties go to the two-digit number.
+    two-digit number was read directly at least min_direct times, and at least min_partial_share
+    times as often as the digit alone: video_4's Ohio State #3, read "3" 30 times, was read "35" 3
+    times, and 3 + 30 made her #35. Ties go to the two-digit number.
     allowed: if given (a roster), only these numbers can win; other readings only support them.
     """
     best, best_support = None, 0
@@ -130,7 +149,7 @@ def _best_number(counts, min_direct=1, allowed=None):
         if len(text) == 2:
             if n < min_direct:
                 continue
-            support += sum(counts.get(d, 0) for d in set(text))
+            support += sum(counts.get(d, 0) for d in set(text) if n >= min_partial_share * counts.get(d, 0))
         if support > best_support or (support == best_support and best is not None and len(text) > len(best)):
             best, best_support = text, support
     return best, best_support
@@ -168,7 +187,7 @@ class PlayerIdentifier:
     def __init__(self, fps, min_conf=0.7, team_window_s=0.5, min_team_run_s=0.5, max_occlusion_s=1.0,
                  crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2,
                  join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5, handover_s=0.25,
-                 min_digit_run=10, min_teammate_reads=20, roster=None):
+                 min_digit_run=10, min_teammate_reads=20, roster=None, gray_share=0.25):
         self.fps = fps
         # {team: {number: name}} (jersey_numbers.roster): a piece's number must be on its team's roster
         self.roster = {team: set(numbers) for team, numbers in (roster or {}).items()}
@@ -191,6 +210,10 @@ class PlayerIdentifier:
         self.min_number_reads = min_number_reads
         self.min_number_share = min_number_share
         self.max_overlap_frames = max_overlap_frames
+        # A team gets the grayscale readings if the colour pass reads it less than this share as often
+        # as the other team (per player-frame): Australia in SportsMOT v_5ekaksddqrc, 1-3% against USA's 25%
+        self.gray_share = gray_share
+        self.gray_teams = {}
 
     # --- 1. per-frame team of each track --------------------------------------------------------
 
@@ -526,6 +549,53 @@ class PlayerIdentifier:
                 number = text
         return {"track": tid, "frames": frames, "team": team, "number": number, "reads": counts}
 
+    def _trim_unread_overlaps(self, pieces, readings):
+        """
+        Two pieces with the same team and number that overlap only where neither reads the number
+        are one player handed over from one track to another: cut the unread overlapping ends off
+        as pieces without a number, so merge() can join the rest.
+
+        A piece's ends are cut at the swap only where its readings change, so after an ID swap the
+        track that lost the player keeps his number until its readings stop. In SportsMOT
+        v_00HRwkvvjtQ_c007 Kentucky #22's last "22" on track 9 is at frame 114 and his first on track
+        4 at frame 115, but track 9's piece runs to 138 (it ends on the Wichita State player beside
+        him) and track 4's starts at 105: 34 frames of overlap, so the merge kept them apart.
+        """
+        def read_frames(p):
+            allowed = self.roster.get(p["team"])
+            return sorted(f for f in p["frames"] if p["track"] in readings[f] and readings[f][p["track"]][1] >= self.min_conf
+                          and (roster_counts({readings[f][p["track"]][0]: 1}, allowed) if allowed
+                               else {readings[f][p["track"]][0]: 1}).get(p["number"]))
+
+        def cut(p, keep):
+            rest = [f for f in p["frames"] if f not in keep]
+            kept = [f for f in p["frames"] if f in keep]
+            return [dict(p, frames=kept)] + ([{"track": p["track"], "frames": rest, "team": p["team"],
+                                                 "number": None, "reads": Counter()}] if rest else [])
+
+        out = list(pieces)
+        changed = True
+        while changed:
+            changed = False
+            for a in out:
+                for b in out:
+                    if a is b or a["number"] is None or (a["team"], a["number"]) != (b["team"], b["number"]):
+                        continue
+                    shared = set(a["frames"]) & set(b["frames"])
+                    ra, rb = read_frames(a), read_frames(b)
+                    # a's readings all come before b's: a hands the player over to b
+                    if len(shared) <= self.max_overlap_frames or not ra or not rb or ra[-1] >= rb[0]:
+                        continue
+                    out.remove(a), out.remove(b)
+                    # Of the shared frames, a keeps those up to its last reading, b those from its first
+                    out += (cut(a, {f for f in a["frames"] if f not in shared or f <= ra[-1]})
+                            + cut(b, {f for f in b["frames"] if f not in shared or f >= rb[0]}))
+                    changed = True
+                    break
+                if changed:
+                    break
+        return out
+
     # --- 4. merge pieces into players -----------------------------------------------------------
 
     def merge(self, pieces):
@@ -645,10 +715,34 @@ class PlayerIdentifier:
 
     # --- everything -----------------------------------------------------------------------------
 
-    def identify(self, video_frames, player_tracks, readings, team_assigner, homographies=None):
+    def _choose_readings(self, readings, colour_readings, torso_teams):
+        """
+        The grayscale boxes find numbers the colour pass misses (green on yellow), but on clips it
+        reads well their stray readings only rename players. So a team gets the readings from all
+        boxes only if the colour boxes read it less than gray_share times as often as the other team;
+        other teams keep the colour readings. Sets self.gray_teams to {team: (its rate, other's rate)}.
+        """
+        seen, read = Counter(), Counter()
+        for f, teams in enumerate(torso_teams):
+            for tid, team in teams.items():
+                seen[team] += 1
+                read[team] += tid in colour_readings[f] and colour_readings[f][tid][1] >= self.min_conf
+        rate = {t: read[t] / seen[t] for t in seen if t is not None}
+        self.gray_teams = {t: (r, max(rate[u] for u in rate if u != t)) for t, r in rate.items()
+                           if len(rate) > 1 and r < self.gray_share * max(rate[u] for u in rate if u != t)}
+        chosen = []
+        for f, all_reads in enumerate(readings):
+            gray = {tid for tid in all_reads if torso_teams[f].get(tid) in self.gray_teams}
+            chosen.append({tid: all_reads[tid] for tid in gray}
+                          | {tid: r for tid, r in colour_readings[f].items() if tid not in gray})
+        return chosen
+
+    def identify(self, video_frames, player_tracks, readings, team_assigner, homographies=None, colour_readings=None):
         """
         homographies: image -> court per frame; with them, pieces that continue each other on the
         court are joined (join()).
+        colour_readings: the readings from the colour pass's boxes only (read_jersey_numbers());
+        with them, readings holds those from all boxes, and _choose_readings() picks per team.
         Returns (player_tracks keyed by player ID, {player ID: {"team", "number", "tracks"}},
         per-frame team assignment {player ID: team}, pieces).
         """
@@ -660,9 +754,13 @@ class PlayerIdentifier:
                 if color is not None:
                     teams[tid] = team_assigner.classify_color(color)
             torso_teams.append(teams)
+        if colour_readings is not None:
+            readings = self._choose_readings(readings, colour_readings, torso_teams)
+        for frame_num in range(len(player_tracks)):
             crop_teams.append({tid: team_assigner.classify_color(color) for tid, (_, _, color) in readings[frame_num].items()})
 
         pieces = self.split_tracks(player_tracks, readings, torso_teams, crop_teams)
+        pieces = self._trim_unread_overlaps(pieces, readings)
         piece_player, players = self.merge(pieces)
         self._move_to_handovers(pieces, piece_player, players, player_tracks, readings, torso_teams, crop_teams)
 
