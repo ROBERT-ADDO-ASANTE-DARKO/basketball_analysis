@@ -11,6 +11,12 @@ video, and writes the boxes into every stub folder of that video as number_boxes
 whole-video folder (stubs/video_4) and the stretches of it (stubs/video_4_20.27-30.3s), sliced to
 the frames main.py reads for them. A stub folder that already has number_boxes_gray.pkl is left
 alone unless --overwrite is given.
+
+To try another detector, give its weights in NUMBER_MODEL and a --tag: both passes (colour and
+grayscale) are run, into number_boxes_<tag>.pkl and number_boxes_<tag>_gray.pkl, beside the
+current detector's stubs:
+
+    NUMBER_MODEL=models/jersey_number_detector_sportsmot.pt modal run training/modal_number_boxes.py --tag sportsmot
 """
 import glob
 import os
@@ -21,7 +27,7 @@ import sys
 import modal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL = "models/jersey_number_detector.pt"
+MODEL = os.environ.get("NUMBER_MODEL", "models/jersey_number_detector.pt")
 VIDEOS = [f"input_videos/video_{i}.mp4" for i in range(1, 5)] + sorted(glob.glob("D:/sportsmot/videos/*.mp4"))
 
 image = (
@@ -39,8 +45,8 @@ vol = modal.Volume.from_name("basketball-videos", create_if_missing=True)
 
 # At most 8 GPUs at once: the account allows 10, and one container per video asked for 19
 @app.function(gpu="L4", volumes={"/videos": vol}, timeout=3600, max_containers=8)
-def gray_boxes(name: str) -> bytes:
-    """The grayscale pass's boxes for every frame of /videos/<name>.mp4, pickled."""
+def gray_boxes(name: str, colour: bool = False) -> bytes:
+    """The grayscale pass's boxes for every frame of /videos/<name>.mp4, pickled; with colour, (colour, grayscale)."""
     from jersey_numbers.number_detector import JerseyNumberDetector
     from utils import read_video
 
@@ -48,6 +54,8 @@ def gray_boxes(name: str) -> bytes:
     detector = JerseyNumberDetector("/model/jersey_number_detector.pt")
     boxes = detector._detect(frames, None, False, gray=True)
     print(f"{name}: {len(boxes)} frames, {sum(map(len, boxes))} boxes")
+    if colour:
+        return pickle.dumps((detector._detect(frames, None, False), boxes))
     return pickle.dumps(boxes)
 
 
@@ -73,7 +81,7 @@ def stub_dirs(name):
 
 
 @app.local_entrypoint()
-def run(only: str = "", overwrite: bool = False):
+def run(only: str = "", overwrite: bool = False, tag: str = ""):
     sys.path.insert(0, os.path.join(ROOT, "training"))
     from modal_helpers import upload
 
@@ -87,10 +95,21 @@ def run(only: str = "", overwrite: bool = False):
     names = list(videos)
     # Collect every result before writing: an error while the map is still running gets hidden behind
     # "aclose(): asynchronous generator is already running"
-    results = list(gray_boxes.map(names, return_exceptions=True))
+    results = list(gray_boxes.map(names, [bool(tag)] * len(names), return_exceptions=True))
     for name, data in zip(names, results):
         if isinstance(data, Exception):
             print(f"{name}: failed ({data!r})")
+            continue
+        if tag:
+            for d, start, end in stub_dirs(name):
+                for boxes, file in zip(pickle.loads(data), (f"number_boxes_{tag}.pkl", f"number_boxes_{tag}_gray.pkl")):
+                    path = os.path.join(d, file)
+                    if os.path.exists(path) and not overwrite:
+                        print(f"  {os.path.basename(d)}: already has {file}; kept")
+                        continue
+                    with open(path, "wb") as f:
+                        pickle.dump(boxes[start:end], f)
+                print(f"  {os.path.basename(d)}: wrote number_boxes_{tag}(_gray).pkl")
             continue
         boxes = pickle.loads(data)
         for d, start, end in stub_dirs(name):

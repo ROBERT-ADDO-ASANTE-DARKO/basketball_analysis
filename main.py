@@ -23,6 +23,8 @@ DEFAULT_BALL_MODEL = "models/model.pt"
 # ball-only detector boxes sleeves (video_4) and finds fewer balls (video_1, video_2); the ball-only
 # detector for NBA, FIBA and SportsMOT broadcasts, where it finds far more balls
 BALL_MODELS = {"own": (DEFAULT_BALL_MODEL, 640), "broadcast": ("models/ball_detector_2.pt", 1280)}
+# Jersey number detector: fine-tuned on SportsMOT frames (docs/player_identity.md)
+NUMBER_MODEL = "models/jersey_number_detector_sportsmot.pt"
 
 
 def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, league="nba", ball_model=DEFAULT_BALL_MODEL,
@@ -126,13 +128,17 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # Stable player identities: split tracks where they jump to another player (the jersey team or
     # the jersey number changes), then join the pieces that show the same team and number. From
     # here on player_tracks is keyed by player ID, and each player has one team.
-    number_detector = JerseyNumberDetector("models/jersey_number_detector.pt")
-    # Boxes from the frames in colour and in grayscale (green-on-yellow numbers only show in grayscale)
-    number_boxes, colour_boxes = number_detector.get_number_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, "number_boxes.pkl"))
+    # The detector fine-tuned on SportsMOT frames (training/modal_number_detector_sportsmot.py) finds
+    # green-on-yellow numbers in colour, so the grayscale pass that the first detector needed for them
+    # is off: with it on, no clip used its boxes (docs/player_identity.md). Its stubs carry the
+    # detector's name, so the first detector's cached boxes and readings are never mixed in.
+    number_detector = JerseyNumberDetector(NUMBER_MODEL, gray=False)
+    tag = os.path.splitext(os.path.basename(NUMBER_MODEL))[0].replace("jersey_number_detector", "")
+    number_boxes, colour_boxes = number_detector.get_number_boxes(video_frames, read_from_stub=True, stub_path=os.path.join(stub_dir, f"number_boxes{tag}.pkl"))
     # Numbers are read by PARSeq (zero-shot, digits only), which reads our clips far better than the
     # reader trained on Roboflow crops; its readings count from confidence 0.9 (docs/player_identity.md)
     readings, colour_readings = read_jersey_numbers(video_frames, player_tracks, number_boxes, ParseqNumberReader(),
-                                                    read_from_stub=True, stub_path=os.path.join(stub_dir, "number_readings_parseq.pkl"),
+                                                    read_from_stub=True, stub_path=os.path.join(stub_dir, f"number_readings_parseq{tag}.pkl"),
                                                     colour_boxes=colour_boxes)
     # The game's roster, if configured (configs/rosters.json): numbers off it are misreadings, and
     # players get their names in the console and the CSV

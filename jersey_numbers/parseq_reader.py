@@ -7,9 +7,12 @@ On our hand-checked number crops it beats the digit reader trained on Roboflow c
 of the time while covering 93% of crops (see docs/player_identity.md, training/eval_parseq.py).
 
 The model code and weights come from the authors' repository through torch.hub: downloaded on
-first use into the torch hub cache (~/.cache/torch/hub), then loaded from there. Needs
-pytorch-lightning and nltk, which that code imports.
+first use into the torch hub cache (~/.cache/torch/hub), then loaded from there without going
+online: torch.hub otherwise asks GitHub about the repository on every load, and a GitHub outage
+(HTTP 503) stopped a render. Needs pytorch-lightning and nltk, which that code imports.
 """
+import os
+
 import cv2
 import numpy as np
 import torch
@@ -20,7 +23,12 @@ MAX_DIGITS = 2
 class ParseqNumberReader:
     def __init__(self, model="parseq", device="cpu", max_digits=MAX_DIGITS):
         self.max_digits = max_digits          # 2 for jersey numbers, 3 for game scores
-        self.model = torch.hub.load("baudm/parseq", model, pretrained=True, trust_repo=True).eval().to(device)
+        local = os.path.join(torch.hub.get_dir(), "baudm_parseq_main")
+        if os.path.isdir(local):
+            self.model = torch.hub.load(local, model, source="local", pretrained=True)
+        else:
+            self.model = torch.hub.load("baudm/parseq", model, pretrained=True, trust_repo=True)
+        self.model = self.model.eval().to(device)
         self.device = device
         self.size = tuple(self.model.hparams.img_size)          # (height, width): (32, 128)
         self.tokenizer = self.model.tokenizer

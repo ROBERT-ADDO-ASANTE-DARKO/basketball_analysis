@@ -18,13 +18,14 @@ The detector and our digit reader were trained on Modal by `training/train_jerse
 
 | Model | Data | Test results |
 |---|---|---|
-| **Number detector** `models/jersey_number_detector.pt`: YOLO26s, one class, imgsz 1280 | `number` class of Roboflow `basketball-player-detection-3-ycjdo` v18: 464 / 96 / 94 broadcast frames, 3,944 number boxes | mAP50 0.98, mAP50-95 0.69, precision 0.93, recall 0.95 |
+| **Number detector** `models/jersey_number_detector_sportsmot.pt` (pipeline): the one below, fine-tuned on SportsMOT frames too | + 274 / 92 / 200 frames from SportsMOT clips, 2,045 number boxes checked by eye; whole clips held out for the test (see "Fine-tuning the detector on SportsMOT frames") | Roboflow test: mAP50 0.98, recall 0.96. Held-out clips: mAP50 0.95, recall 0.93 (first detector 0.89, 0.81) |
+| **Number detector** `models/jersey_number_detector.pt` (first): YOLO26s, one class, imgsz 1280 | `number` class of Roboflow `basketball-player-detection-3-ycjdo` v18: 464 / 96 / 94 broadcast frames, 3,944 number boxes | mAP50 0.98, mAP50-95 0.69, precision 0.93, recall 0.95 |
 | **Digit reader** `models/jersey_number_reader.pt`: ResNet18, 96×96 input (not used by the pipeline) | `basketball-jersey-numbers-class-s8khj` v3: 2,890 / 364 / 360 crops of 42 different numbers | 90.6% exact. At confidence ≥ 0.7: 98.2% correct, covering 76% of crops |
 | **PARSeq** (pipeline reader): scene-text recognizer, 32×128 input, output limited to digits | Pretrained by its authors on many fonts; not trained on our data | On our clips' crops: 90–97% exact. At confidence ≥ 0.9: 98.8% correct, covering 93% |
 
 **The reader predicts digits, not classes:** one or two digits, then each digit. A plain classifier could only output the 42 numbers in the dataset, while this one can read any number from 0 to 99.
 
-**Detection runs on full frames at 1280.** The detector was trained on 1080p frames scaled to 1280, so our 720p clips scaled to 1280 show numbers at the size it learned (about 18 px tall). It takes about 0.8 s per frame on CPU, and the boxes are cached in `stubs/<video>/number_boxes.pkl`.
+**Detection runs on full frames at 1280.** The detector was trained on 1080p frames scaled to 1280, so our 720p clips scaled to 1280 show numbers at the size it learned (about 18 px tall). It takes about 0.8 s per frame on CPU, and the boxes are cached in `stubs/<video>/number_boxes_sportsmot.pkl` (named after the detector, `NUMBER_MODEL` in `main.py`; the first detector's are `number_boxes.pkl`). `training/modal_number_boxes.py --tag sportsmot` computes them for all videos on Modal GPUs.
 
 ## Steps
 
@@ -35,9 +36,10 @@ The detector and our digit reader were trained on Modal by `training/train_jerse
 - Boxes that fit no track, or more than one (overlapping players), are skipped.
 - **Crops get 10% margin** around the box. On video_2, compared with a tight crop, this gave 408 instead of 339 confident readings at the same 97% accuracy; 20–30% margins and square crops were worse.
 - Only readings with confidence ≥ 0.9 count (PARSeq; it was 0.7 with our digit reader).
-- **Numbers are detected in colour and in grayscale.** The detector never saw green numbers on yellow (Australia at the 2018 Women's World Cup) and finds none even at confidence 0.02. In grayscale they are dark digits on a light shirt, which it knows. On every 10th frame of 2018 c001 it found 19 numbers on Australian torsos at 0.25 (none in colour), and USA's stayed found (79, against 69 in colour). Swapped colour channels found 8 and the red channel 16. Grayscale boxes the colour pass missed are added after the colour boxes and cached in `number_boxes_gray.pkl`. The pass takes about 15 minutes a clip on CPU; `training/modal_number_boxes.py` runs it for all videos on Modal GPUs (at most 8 at a time).
+- **The grayscale pass (off since the SportsMOT fine-tune).** The two bullets below describe how the first detector was helped to find Australia's numbers. The fine-tuned detector finds them in colour, so with the pass on no team falls under the quarter rule and its boxes are never used: `main.py` sets `gray=False`. The code stays for footage the detector can't read in colour.
+- **Numbers were detected in colour and in grayscale.** The first detector never saw green numbers on yellow (Australia at the 2018 Women's World Cup) and finds none even at confidence 0.02. In grayscale they are dark digits on a light shirt, which it knows. On every 10th frame of 2018 c001 it found 19 numbers on Australian torsos at 0.25 (none in colour), and USA's stayed found (79, against 69 in colour). Swapped colour channels found 8 and the red channel 16. Grayscale boxes the colour pass missed are added after the colour boxes and cached in `number_boxes_gray.pkl`. The pass takes about 15 minutes a clip on CPU; `training/modal_number_boxes.py` runs it for all videos on Modal GPUs (at most 8 at a time).
 - **Only a team the colour pass hardly reads gets the grayscale readings** (`_choose_readings`). The grayscale boxes also find numbers the colour pass reads well, and on video_4 (no roster) four "2"s from side views of Ohio State's #22 named a Texas piece "#2", which took the assist on #21's basket away from #35. So a team uses the readings from all boxes only if the colour boxes read it on less than a quarter as many player-frames as the other team. That holds for Australia in all five 2018 clips (1-3% against USA's 25-29%) and nowhere else except the last 4 s of video_4 (Ohio State 6%, Texas 46%), where it changes nothing. The console says when it applies.
-- Readings are cached in `stubs/<video>/number_readings_parseq.pkl`, one per number box, with the box's position: a reading whose box moved (grayscale boxes change their indices if that pass changes) is read again. Which track a number sits on is worked out again on every run, and numbers that newly fit one track are read and added. The cache used to keep readings per track, checked only by the number of frames. In NCAA c011 it kept readings from before the court mapping was fixed: track 16 had been dropped as off the court then, so Wichita State #0's "0" went to the Kentucky box overlapping him, and the box on #0 got no number.
+- Readings are cached in `stubs/<video>/number_readings_parseq_sportsmot.pkl` (`number_readings_parseq.pkl` for the first detector), one per number box, with the box's position: a reading whose box moved (grayscale boxes change their indices if that pass changes) is read again. Which track a number sits on is worked out again on every run, and numbers that newly fit one track are read and added. The cache used to keep readings per track, checked only by the number of frames. In NCAA c011 it kept readings from before the court mapping was fixed: track 16 had been dropped as off the court then, so Wichita State #0's "0" went to the Kentucky box overlapping him, and the box on #0 got no number.
 
 ### 2. Split tracks where they jump to another player
 
@@ -156,7 +158,7 @@ Checked by eye on contact sheets of each track's crops. With PARSeq as the reade
 | Clip | Numbered players | Notes |
 |---|---|---|
 | video_1 (fast break) | #7, #17, #23, #77 (white); #2, #8 (dark, #8 the ball carrier) | 6 numbered, up from 3 with our digit reader. #77 is read only with the partial-view rule. |
-| video_2 | #1 (wrong: really #11), #2, #7, #12, #23 (white); #0, #11, #12, #20, #31 (navy) | 10 numbered, up from 8. Navy #31, navy #20 and white #23 are new. #0 joined across tracks 3, 10 and 11, and white #12 across tracks 5 and 8. |
+| video_2 | #1 (wrong: really #11; #11 with the SportsMOT-tuned detector), #2, #7, #12, #23 (white); #0, #11, #12, #20, #31 (navy) | 10 numbered, up from 8. Navy #31, navy #20 and white #23 are new. #0 joined across tracks 3, 10 and 11, and white #12 across tracks 5 and 8. |
 | video_3 | #7, #8, #15, #18 (white); #1, #2, #12, #13 (red) | 8 numbered, up from 7. #7 joined across tracks 4 and 13. Track 2 split correctly at its swap from red #13 to white #18. #8 is plausible but couldn't be confirmed by eye. |
 
 **Swaps that are now handled.** These tracks used to hand one player's stats to another:
@@ -197,7 +199,7 @@ Events that said "P14" now name the player, e.g. c005's 20.4 s miss by #11 Smith
 ## Limitations
 
 - **Many players stay unnumbered.** A number is readable only when the player faces the camera and isn't blurred. Unnumbered pieces are joined only across short gaps (step 5), so a player who leaves the view for more than 1.5 s and comes back without a readable number is still two players. Bridging that would need appearance features (re-identification).
-- **Faint numbers can lose a digit.** Video_2's white #11 has a faint front number. PARSeq reads it confidently as "1" five times, and only once as "11", so the player is labelled #1. A consistent misreading still merges pieces correctly but shows the wrong number.
+- **Faint numbers can lose a digit.** Video_2's white #11 has a faint front number. PARSeq reads it confidently as "1" five times, and only once as "11", so the player was labelled #1 (the SportsMOT-tuned detector boxes it as #11). A consistent misreading still merges pieces correctly but shows the wrong number.
 - **Torso color still fails with no number visible.** A thin, blurred dark-jersey player against the light floor reads as the light team: video_1 track 5 is split at 2.6 s into a team 1 and a team 2 piece, although it's one dark-jersey player. The old team vote had the same error.
 - **Same-team swaps are split only with strong number evidence:** about 10 more agreeing readings than mismatches. A quick swap between teammates without readable numbers is missed, as before.
 - **Split points are approximate** for number changes: halfway between the last reading of one number and the first of the next.
@@ -222,7 +224,61 @@ Numbers found on each team's torsos (confidence ≥ 0.25, colour frames, every 1
 | video_2 | 48 → 38 | 37 → 23 |
 | video_3 | 42 → 45 | 17 → 20 |
 
-Australia's numbers are found in colour now, though fewer than the grayscale pass finds (19 on c001), and other coloured jerseys gain. But dark numbers on white are lost: USA's in 2010 by 41%. Boxes off any player did not increase. The colour detector with grayscale boxes for a team it hardly reads stays. Untried: a lower learning rate with the default saturation, or adding Australian number boxes from the 2018 clips (pre-labelled by the grayscale pass, one clip held out).
+Australia's numbers are found in colour now, though fewer than the grayscale pass finds (19 on c001), and other coloured jerseys gain. But dark numbers on white are lost: USA's in 2010 by 41%. Boxes off any player did not increase. A second run at a fine-tuning rate (`--run gentle --lr0 0.0005 --hsv-s 0.7`: AdamW, 1 warmup epoch) lost white jerseys the same way (2010 USA 287 → 157; Australia 0 → 12 and 1 → 20; test mAP50 0.973, recall 0.910), so the rate wasn't the cause: further training on the NBA frames alone fits the detector more tightly to them. Labelled frames from our own footage worked instead (next section).
+
+## Fine-tuning the detector on SportsMOT frames
+
+**Status: adopted** (`models/jersey_number_detector_sportsmot.pt`, 2026-12-09).
+
+**Labels.** `training/build_number_dataset.py` samples every 15th frame of the 2018 clips, every 20th of the 2010 clips and every 30th of the NCAA and FIBA Asia clips. Three detectors propose boxes at confidence ≥ 0.1, merged at IoU 0.5: the first detector in colour and in grayscale, and the gentle colour fine-tune (which finds some Australian numbers in colour). Each of the 2,921 candidates was checked by eye on crop sheets; 876 were rejected (court logos, ad boards, shorts, shoes, scoreboards, blurred side views), in `training/datasets/jersey_sportsmot/review.json`. Numbers none of the three proposed stay unlabelled, mostly tiny numbers on distant players, as in the Roboflow data. Whole clips are held out:
+
+| Split | Clips | Frames | Boxes |
+|---|---|---|---|
+| train | 2018 c001, c002, c004; 2010 c008, c012; NCAA c003, c005, c007 | 274 | 918 |
+| valid | 2018 c005; NCAA c011 | 92 | 314 |
+| test | 2018 c003; 2010 c014; NCAA c001; FIBA Asia c001 | 200 | 813 |
+
+**Training.** `training/modal_number_detector_sportsmot.py`: from the first detector's weights, on the Roboflow train split plus SportsMOT train, validated on both valid splits; AdamW at lr 0.0005 with 1 warmup epoch and Ultralytics' default augmentation (no extra colour). It stopped at epoch 37 of 60 (best at 17), about 2.5 minutes an epoch on an L4.
+
+| Test | First detector | Fine-tuned |
+|---|---|---|
+| Roboflow test split | mAP50 0.981, precision 0.933, recall 0.954 | mAP50 0.980, precision 0.925, recall 0.958 |
+| SportsMOT held-out clips | mAP50 0.890, precision 0.855, recall 0.807 | mAP50 0.953, precision 0.895, recall 0.927 |
+
+On the held-out clips mAP50-95 fell 0.841 → 0.730, which doesn't mean looser boxes: the test boxes were proposed mostly by the first detector, so they have its exact edges.
+
+Numbers found on each team's torsos (confidence ≥ 0.25, colour frames, every 10th frame), first → fine-tuned:
+
+| Clip | Team 1 | Team 2 | Off any player |
+|---|---|---|---|
+| 2018 c003 (team 1 Australia; held out) | 9 → 138 | 173 → 244 | 22 → 13 |
+| 2018 c001 (team 1 Australia; train) | 0 → 44 | 69 → 103 | 6 → 8 |
+| 2018 c004 (team 1 Australia; train) | 1 → 62 | 93 → 135 | 10 → 16 |
+| NCAA c001 (team 1 white; held out) | 301 → 341 | 178 → 248 | 24 → 19 |
+| 2010 c014 (team 1 USA, white; held out) | 287 → 263 | 56 → 108 | 51 → 66 |
+| 2015 FIBA Asia (team 1 white; held out) | 189 → 185 | 120 → 173 | 11 → 3 |
+| video_2 (not in the data) | 48 → 45 | 37 → 36 | 10 → 9 |
+| video_3 (not in the data) | 42 → 41 | 17 → 17 | 14 → 13 |
+
+**Identities on the ground truth** (IDF1 / HOTA / ID switches, the pipeline up to the identity step):
+
+| Clips | First detector + grayscale for Australia | Fine-tuned, colour only |
+|---|---|---|
+| held out (4) | 0.819 / 0.686 / 354 | **0.843 / 0.698** / 357 |
+| valid (2) | 0.833 / 0.685 / 119 | 0.856 / 0.695 / 116 |
+| train (8) | 0.774 / 0.648 / 521 | 0.781 / 0.651 / 514 |
+| NCAA c008 (unused) | 0.820 / 0.684 / 80 | 0.839 / 0.693 / 86 |
+| all 15 | 0.801 / 0.670 / 1074 | **0.818 / 0.677** / 1073 |
+
+By held-out clip: 2010 c014 0.649 → 0.742 (USA and Russia both read far more), NCAA c001 0.858 → 0.891, FIBA Asia 0.873 → 0.858, 2018 c003 0.880 → 0.869. In the last two the identities aren't worse (all 10 players found in both; frames given to the wrong numbered player 167 → 109 and 210 → 203), but more frames are left on unnumbered pieces (605 → 782, 652 → 785). With the grayscale pass on as well, the scores are identical on every clip: no team reads under a quarter of the other, so its boxes are never used.
+
+The readings for this comparison were made on Modal GPUs. On NCAA c001 they match CPU readings on 6,075 of 6,076 boxes, and on all with confidence ≥ 0.9.
+
+**All 19 videos re-rendered** (2026-12-10), compared with the render before:
+- The 15 SportsMOT clips name the same players, except two: 2018 c001 gains USA #7 Clarendon, and 2010 c008 loses a Russia "#14 Voronov". Against the ground truth that "#14" was two Russian players (153 and 110 frames) and 23 frames of USA #14 Odom, sharing a track with Odom; its readings were Odom's. It is now unnumbered. All Australian players named before (with the grayscale pass) are still named.
+- video_2: white #1 is now #11, its real number.
+- video_1 and video_3: no change.
+- video_4 (no roster): Ohio State gains a "#2" in the first shot (12.4-18.2 s). Checked by eye: not #22 misread (#22 is on screen at the same time, elsewhere), but another Ohio State player whose back shows a "2" with her ponytail over the rest; from 16.6 s the piece runs on onto a blonde teammate. Unconfirmed without a roster. Ohio State's #4 (17.4-19.9 s, and the last shot) is gone; it came from the grayscale readings, which applied to Ohio State only there.
 
 ## Fine-tuning the reader on our clips
 

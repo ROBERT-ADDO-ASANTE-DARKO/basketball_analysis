@@ -66,7 +66,8 @@ python main.py input_videos/fiba_game.mp4 --ball broadcast --league fiba  # NBA,
 |---|---|---|
 | `models/model.pt` | Players, referees, ball, hoop (YOLO) | Roboflow `workspace-5ujvu/basketball-players-fy4c2-vfsuv` v17 |
 | `models/court_keypoints.pt` | 33 court landmarks (YOLO pose) | Roboflow `roboflow-jvuqo/basketball-court-detection-2` v12; pose mAP50 0.955 (`training/train_court_keypoints.ipynb`) |
-| `models/jersey_number_detector.pt` | Jersey number boxes (YOLO) | Roboflow `basketball-player-detection-3-ycjdo` v18; mAP50 0.98 (`training/train_jersey_numbers.ipynb`) |
+| `models/jersey_number_detector_sportsmot.pt` | Jersey number boxes (YOLO) | The detector below, fine-tuned on its data plus 274 SportsMOT frames labelled and checked by eye (`training/build_number_dataset.py`, `training/modal_number_detector_sportsmot.py`); on held-out SportsMOT clips mAP50 0.95, recall 0.93 (first detector 0.89, 0.81). See [docs/player_identity.md](docs/player_identity.md) |
+| `models/jersey_number_detector.pt` | Jersey number boxes (first version, kept for comparison) | Roboflow `basketball-player-detection-3-ycjdo` v18; mAP50 0.98 (`training/train_jersey_numbers.ipynb`) |
 | `models/ball_detector_2.pt` | The ball only, at 1280 px (YOLO), for `--ball broadcast` | Roboflow `fibau18dataset/fiba-basketball` v9, `basketball-w376e/basketball-broadcast` v17 and `roboflow-jvuqo/basketball-player-detection-3-ycjdo` v18 (all CC BY 4.0), the Ball boxes of `model.pt`'s set, our corrected video_1/video_2 frames, and hand-labelled look-alike frames from `roboflow-jvuqo/basketball-court-detection-2` v12 (CC BY 4.0) and video_1–3 (`training/train_ball_detector.ipynb`) |
 | PARSeq (downloaded) | Reading jersey numbers and scores | Used as published, zero-shot |
 
