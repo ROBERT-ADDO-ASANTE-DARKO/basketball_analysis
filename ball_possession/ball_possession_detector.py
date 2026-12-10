@@ -11,7 +11,12 @@ Per frame, in the image:
    overlapping boxes. (A single hands point at 45% of the height gave an overhead pass by white
    #12 in video_2 to the shorter defender standing in front of him.)
 3. Frames where the ball position is a long interpolation (more than `max_ball_gap` frames from
-   a real detection) have no holder: the ball could be anywhere.
+   a real detection) have no holder: the ball could be anywhere. If the same player is nearest the
+   ball on both sides of such a stretch (at most `max_hidden` frames), the ball stayed in their
+   hands out of sight, so their few frames with it afterwards count as theirs in step 4 even if
+   fewer than `min_frames`; the unseen frames still have no holder (SportsMOT v_00HRwkvvjtQ_c008:
+   Kentucky #5 Harrison held it unseen for 0.5 s and 1.3 s, then had it 3-4 frames before passing
+   to #1 Young; those frames were dropped, and the passes were lost to gaps longer than a pass).
 
 Over time:
 4. A new holder (or "nobody", e.g. the ball in flight) is accepted only after it has lasted
@@ -24,8 +29,10 @@ import numpy as np
 
 
 class BallPossessionDetector:
-    def __init__(self, max_distance=0.15, min_frames=5, max_ball_gap=10, reach_top=-0.1, reach_bottom=0.6, team_frames=8):
+    def __init__(self, max_distance=0.15, min_frames=5, max_ball_gap=10, reach_top=-0.1, reach_bottom=0.6, team_frames=8,
+                 max_hidden=50):
         self.max_distance = max_distance
+        self.max_hidden = max_hidden    # 2 s at 25 fps
         self.min_frames = min_frames
         # The team that last had the ball, for detect's tie-breaks, changes only after the other
         # team's player is chosen with the ball inside their box in this many frames, without the
@@ -126,7 +133,32 @@ class BallPossessionDetector:
             elif new_team is not None:
                 run = 0
             raw.append(choice)
-        return self._smooth(raw)
+        filled, hidden = self._fill_hidden(raw, reliable)
+        smoothed = self._smooth(filled)
+        # The unseen frames themselves stay without a holder: a hold where the ball was mostly unseen
+        # is dropped later (PassDetector._ball_seen), and the filling only needs to let the player's
+        # few frames with the ball after it count (step 4), so the gap to the next holder is short
+        for f in hidden:
+            smoothed[f] = None
+        return smoothed
+
+    def _fill_hidden(self, raw, reliable):
+        """Give a stretch without a reliable ball to the player nearest it on both sides (step 3).
+        Returns the filled holders and the filled frames."""
+        raw, hidden = list(raw), []
+        i = 0
+        while i < len(raw):
+            if reliable[i]:
+                i += 1
+                continue
+            j = i
+            while j < len(raw) and not reliable[j]:
+                j += 1
+            if 0 < i and j < len(raw) and j - i <= self.max_hidden and raw[i - 1] is not None and raw[i - 1] == raw[j]:
+                raw[i:j] = [raw[i - 1]] * (j - i)
+                hidden.extend(range(i, j))
+            i = j
+        return raw, hidden
 
     @staticmethod
     def holder_teams(holders, player_tracks, video_frames, team_assigner, player_assignment):
