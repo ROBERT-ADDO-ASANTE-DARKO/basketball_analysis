@@ -16,7 +16,7 @@ def write_stats_csv(player_stats, output_path, players=None, names=None):
     columns = ["seconds", "distance", "distance_with_ball", "distance_without_ball", "high_speed_distance",
                "max_speed_kmh", "sprints", "ball_seconds", "touches", "passes", "passes_received", "pass_distance",
                "turnovers", "steals", "shots", "makes", "points", "threes", "threes_made", "offensive_rebounds",
-               "defensive_rebounds", "assists", "pressure_m", "tight_share",
+               "defensive_rebounds", "assists", "cuts", "cuts_got_ball", "pressure_m", "tight_share",
                *[f"{name}_seconds" for name, _, _ in SPEED_ZONES], *[f"{zone}_seconds" for zone in COURT_ZONES]]
     with open(output_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)

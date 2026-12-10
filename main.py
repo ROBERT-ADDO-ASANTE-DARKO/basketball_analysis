@@ -12,9 +12,9 @@ from team_assigner import TeamAssigner
 from speed_and_distance import SpeedAndDistanceEstimator
 from ball_possession import BallPossessionDetector, find_flights, find_hidden_carries, join_hidden_carries
 from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, print_stats, write_stats_csv
-from stats.team_metrics import add_team_metrics, possessions, pressure_by_frame, spacing_by_frame
+from stats.team_metrics import add_team_metrics, attacking_sides, possessions, pressure_by_frame, spacing_by_frame
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, load_roster, read_jersey_numbers, player_labels
-from events import PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
+from events import CutDetector, PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
 from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, wrong_end_share, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
@@ -242,6 +242,11 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     spacing = spacing_by_frame(player_positions, player_teams)
     possession_events = possessions(team_possession, holders, player_teams, player_positions, events, fps, dead=dead)
     events = sorted(events + possession_events, key=event_frame)
+    # Off-ball cuts: a player without the ball running hard at the basket in a settled possession
+    # (events/cut_detector.py, docs/cuts.md)
+    cuts = CutDetector(fps).detect(speed_and_distance, player_positions, holders, player_teams, team_possession,
+                                   attacking_sides(events, holders, player_teams, player_positions), events, dead)
+    events = sorted(events + cuts, key=event_frame)
     print_events(events, names, fps)
     referee_positions = positions_by_frame(referee_estimates, court_positions(referee_tracks, court_homographies), len(video_frames))
 
@@ -355,7 +360,7 @@ def print_identities(players, labels, player_tracks, fps):
 
 
 def print_events(events, labels, fps):
-    """Each shot, rebound, pass and turnover, in order."""
+    """Each shot, rebound, pass, turnover, possession and off-ball cut, in order."""
     name = lambda pid: labels.get(pid, pid)
     print("Shots, rebounds, passes and turnovers:")
     for e in events:
@@ -374,6 +379,12 @@ def print_events(events, labels, fps):
                    "half court": f"half court, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "half court",
                    "front court": "started in the front court", "unknown": "not seen crossing half court"}[e["kind"]]
             print(f"  {e['start'] / fps:5.1f} s        Team {e['team']} gains the ball: {how}")
+        elif e["type"] == "cut":
+            kind = {"basket": "basket cut", "backdoor": "backdoor cut", "cut": "cut"}[e["kind"]]
+            outcome = (f", got the ball at {e['got_ball'] / fps:.1f} s" + (" and shot" if e["shot"] is not None else "")
+                       if e["got_ball"] is not None else "")
+            print(f"  {e['release'] / fps:5.1f}-{e['frame'] / fps:5.1f} s  {kind} by {name(e['player'])} (Team {e['team']}), "
+                  f"{e['from_rim']:.1f} -> {e['to_rim']:.1f} m from the rim{outcome}")
         elif e["type"] == "rebound":
             print(f"  {e['frame'] / fps:5.1f} s        {'offensive' if e['offensive'] else 'defensive'} rebound by {name(e['player'])} (Team {e['team']})")
         else:

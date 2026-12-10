@@ -426,10 +426,10 @@ def add_event_stats(player_stats, team_stats, events):
     """
     Add event counts to the per-player and per-team stats: passes, passes received, pass distance,
     turnovers, steals, shots, makes, points, three-point attempts and makes, offensive and
-    defensive rebounds, and assists (events.find_assists).
+    defensive rebounds, assists (events.find_assists), and off-ball cuts and those that got the ball.
     """
     keys = ("passes", "passes_received", "pass_distance", "turnovers", "steals", "shots", "makes", "points",
-            "threes", "threes_made", "offensive_rebounds", "defensive_rebounds", "assists")
+            "threes", "threes_made", "offensive_rebounds", "defensive_rebounds", "assists", "cuts", "cuts_got_ball")
     for s in list(player_stats.values()) + list(team_stats.values()):
         s.update({k: 0.0 if k == "pass_distance" else 0 for k in keys})
 
@@ -461,3 +461,7 @@ def add_event_stats(player_stats, team_stats, events):
                     add(who, "threes_made")
         elif e["type"] == "rebound":
             add([player_stats.get(e["player"]), team], "offensive_rebounds" if e["offensive"] else "defensive_rebounds")
+        elif e["type"] == "cut":
+            add([player_stats.get(e["player"]), team], "cuts")
+            if e["got_ball"] is not None:
+                add([player_stats.get(e["player"]), team], "cuts_got_ball")

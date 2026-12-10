@@ -3,9 +3,9 @@ Overlays for passes, turnovers, shots and rebounds (events.PassDetector, events.
 - in the game view: a curved arrow from passer to receiver that draws itself while the ball is
   in the air and fades after the catch; a "STEAL" burst around the player who took the ball; a
   shot arc from the shooter to the hoop, with "+2" / "+3" bursting from the rim on a make; a
-  "REBOUND" tag on the rebounder
+  "REBOUND" tag on the rebounder; a "CUT" tag on an off-ball cutter while they cut (events.CutDetector)
 - on the minimap: passes as arrows between the players' court positions, shots as arrows to the
-  basket
+  basket, cuts as arrows that grow with the cutter's run
 - under the possession bar: each team's passes, turnovers, field goals and rebounds so far, and
   the latest event
 """
@@ -18,6 +18,7 @@ from events import event_frame
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 STEAL_COLOR = (0, 215, 255)      # gold (BGR): stands out from both team colors
 SCORE_COLOR = (80, 255, 120)     # green for a made shot
+CUT_COLOR = (255, 0, 255)        # magenta: a cut is a run, not a ball event; unlike any team colour so far
 
 
 def _fade(age, hold, fade):
@@ -99,7 +100,26 @@ class EventsDrawer:
                     frame = self._draw_burst(frame, e["player"], frame_num, players, e,
                                              "OFF REBOUND" if e["offensive"] else "REBOUND",
                                              self.team_colors.get(e["team"], (255, 255, 255)))
+                elif e["type"] == "cut":
+                    frame = self._draw_cut(frame, e, frame_num, players)
             yield frame
+
+    def _draw_cut(self, frame, e, frame_num, players):
+        """A "CUT" tag over the cutter, at full strength during the run, then fading."""
+        if e["player"] not in players:
+            return frame
+        x1, y1, x2, y2 = players[e["player"]]["bbox"]
+        age = self._age(e, frame_num)
+        alpha = 1.0 if age < 0 else _fade(age, self.hold_s, self.fade_s)
+        text = {"basket": "BASKET CUT", "backdoor": "BACKDOOR"}.get(e["kind"], "CUT")
+        # Over the head, or on the chest when the head is under the minimap and panels (drawn on top later)
+        x, y = (x1 + x2) / 2, y1 - 12
+        left = (frame.shape[1] - self.width) / 2
+        if y < self.top + self.height + 20 and left - 60 < x < left + self.width + 60:
+            y = y1 + 0.35 * (y2 - y1)
+        overlay = frame.copy()
+        _outlined_text(overlay, text, x, y, 0.7, CUT_COLOR)
+        return _blend(frame, overlay, alpha)
 
     def _draw_arc(self, frame, p, q, progress, alpha, color, label=None, label_point=None):
         points = _arc(p, q)
@@ -207,6 +227,17 @@ class EventsDrawer:
                 if p is None and 0 <= e["release"] < num_frames:
                     p = positions[e["release"]].get(e["shooter"])
                 q = None if p is None else ((RIM_X, MID_Y) if p[0] < COURT_LENGTH / 2 else (COURT_LENGTH - RIM_X, MID_Y))
+            elif e["type"] == "cut":
+                # Grows with the run, then holds and fades like the others
+                p, q = e["from_xy"], e["to_xy"]
+                start, end = e["release"], e["frame"]
+                last = min(num_frames, end + int((self.hold_s + self.fade_s) * self.fps) + 1)
+                for f in range(start, last):
+                    t = min(1.0, (f - start + 1) / max(1, end - start + 1))
+                    tip = (p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]))
+                    opacity = 1.0 if f <= end else _fade(self._age(e, f), self.hold_s, self.fade_s)
+                    lines[f].append((p, tip, CUT_COLOR, opacity))
+                continue
             else:
                 continue
             if p is None or q is None:
@@ -236,6 +267,10 @@ class EventsDrawer:
             if e["kind"] in ("transition", "half court") and e["seconds"] is not None:
                 return f"{e['kind'].upper()}  Team {e['team']}  {e['seconds']:.1f} s to half court", team_color
             return f"Team {e['team']} gains the ball", team_color
+        if e["type"] == "cut":
+            kind = {"basket": "BASKET CUT", "backdoor": "BACKDOOR CUT"}.get(e["kind"], "CUT")
+            got = "  > BALL" if e["got_ball"] is not None else ""
+            return f"{kind}  {self._label(e['player'])}{got}", CUT_COLOR
         return f"{'OFF' if e['offensive'] else 'DEF'} REBOUND  {self._label(e['player'])}", team_color
 
     def _team_numbers(self, panel, x, y, values):
