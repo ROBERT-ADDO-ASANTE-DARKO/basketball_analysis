@@ -3,7 +3,7 @@ Overlays for passes, turnovers, shots and rebounds (events.PassDetector, events.
 - in the game view: a curved arrow from passer to receiver that draws itself while the ball is
   in the air and fades after the catch; a "STEAL" burst around the player who took the ball; a
   shot arc from the shooter to the hoop, with "+2" / "+3" bursting from the rim on a make; a
-  "REBOUND" tag on the rebounder; a "CUT" tag on an off-ball cutter while they cut ("BASKET CUT", "BACKDOOR", "FLASH", "GIVE & GO") (events.CutDetector)
+  "REBOUND" tag on the rebounder; a "CUT" tag on an off-ball cutter while they cut ("BASKET CUT", "BACKDOOR", "FLASH", "V-CUT", "L-CUT", "GIVE & GO") (events.CutDetector)
 - on the minimap: passes as arrows between the players' court positions, shots as arrows to the
   basket, cuts as arrows that grow with the cutter's run
 - under the possession bar: each team's passes, turnovers, field goals and rebounds so far, and
@@ -112,7 +112,7 @@ class EventsDrawer:
         age = self._age(e, frame_num)
         alpha = 1.0 if age < 0 else _fade(age, self.hold_s, self.fade_s)
         text = "GIVE & GO" if e.get("give_and_go") is not None else \
-            {"basket": "BASKET CUT", "backdoor": "BACKDOOR", "flash": "FLASH"}.get(e["kind"], "CUT")
+            {"basket": "BASKET CUT", "backdoor": "BACKDOOR", "flash": "FLASH", "V": "V-CUT", "L": "L-CUT"}.get(e["kind"], "CUT")
         # Over the head, or on the chest when the head is under the minimap and panels (drawn on top later)
         x, y = (x1 + x2) / 2, y1 - 12
         left = (frame.shape[1] - self.width) / 2
@@ -229,15 +229,19 @@ class EventsDrawer:
                     p = positions[e["release"]].get(e["shooter"])
                 q = None if p is None else ((RIM_X, MID_Y) if p[0] < COURT_LENGTH / 2 else (COURT_LENGTH - RIM_X, MID_Y))
             elif e["type"] == "cut":
-                # Grows with the run, then holds and fades like the others
-                p, q = e["from_xy"], e["to_xy"]
+                # Grows with the run (through the plant, for V-cuts and L-cuts), then holds and fades
                 start, end = e["release"], e["frame"]
+                legs = ([(e["from_xy"], e["corner_xy"], start, e["corner"]), (e["corner_xy"], e["to_xy"], e["corner"], end)]
+                        if e.get("corner_xy") is not None else [(e["from_xy"], e["to_xy"], start, end)])
                 last = min(num_frames, end + int((self.hold_s + self.fade_s) * self.fps) + 1)
                 for f in range(start, last):
-                    t = min(1.0, (f - start + 1) / max(1, end - start + 1))
-                    tip = (p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]))
                     opacity = 1.0 if f <= end else _fade(self._age(e, f), self.hold_s, self.fade_s)
-                    lines[f].append((p, tip, CUT_COLOR, opacity))
+                    for p, q, a, b in legs:
+                        if f < a:
+                            break
+                        t = min(1.0, (f - a + 1) / max(1, b - a + 1))
+                        tip = (p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]))
+                        lines[f].append((p, tip, CUT_COLOR, opacity))
                 continue
             else:
                 continue
@@ -270,7 +274,8 @@ class EventsDrawer:
             return f"Team {e['team']} gains the ball", team_color
         if e["type"] == "cut":
             kind = "GIVE & GO" if e.get("give_and_go") is not None else \
-                {"basket": "BASKET CUT", "backdoor": "BACKDOOR CUT", "flash": "FLASH CUT"}.get(e["kind"], "CUT")
+                {"basket": "BASKET CUT", "backdoor": "BACKDOOR CUT", "flash": "FLASH CUT", "V": "V-CUT",
+                 "L": "L-CUT"}.get(e["kind"], "CUT")
             got = "  > BALL" if e["got_ball"] is not None else ""
             return f"{kind}  {self._label(e['player'])}{got}", CUT_COLOR
         return f"{'OFF' if e['offensive'] else 'DEF'} REBOUND  {self._label(e['player'])}", team_color

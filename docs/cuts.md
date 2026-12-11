@@ -29,11 +29,30 @@ A run that isn't a cut toward the rim can still be a flash cut: a burst from the
 | Ends in the high post | 4–7.5 m from the baseline, at most 3.5 m from the middle | The free-throw line and the elbows |
 | Ends toward the ball | At least 2.5 m nearer it than at the start, but not within 2.5 m of it | Within 2.5 m is more likely a player running up to set a screen on the ball |
 
+## V-cuts and L-cuts
+
+These are changes of direction to get open: walk the defender one way, plant, and burst the other. The 1 s smoothing used for speeds ([speed_and_distance.md](speed_and_distance.md)) rounds off the plant, so turns are found on the same foot positions smoothed over 0.5 s.
+
+**Jitter first.** On players standing still, the raw court position moves 0.05 m from frame to frame (median; 0.34 m at the 99th percentile). Over half a second, after smoothing, a still player seems to move 0.08 m (median; 0.2 m at the 99th percentile), whether the smoothing is 0.3 s or 1 s. Legs of 1 m or more are well clear of that. Players are rarely still for long in these clips, so this rests on 120 half-second samples.
+
+At each frame (the plant), the leg in is the path over the 0.8 s before and the leg out the path over the 0.8 s after. Both legs must be off the ball in a settled possession (the first three conditions above), and:
+
+| Condition | Value | Why |
+|---|---|---|
+| Leg in covers at least | 1 m | A real step one way, above the jitter |
+| Leg out covers at least | 2 m, and more than the leg in | The burst |
+| Peak speed on the leg out | At least 3 m/s, from the 1 s smoothed speeds | The 0.5 s path lets camera-pan spikes through to speeds |
+| One per player per 1.6 s | The sharpest turn | |
+
+- **V-cut:** a turn of 90° or more. The leg in goes toward the rim, the leg out away from it and toward the ball, but not within 2.5 m of it (a screen on the ball). It ends outside the lane, at least 5 m from the rim. At 100°, NCAA c003 7.6 s (below) was missed: its turn is about 100° and rounded; 80° found nothing more.
+- **L-cut:** up the lane line away from the baseline (more along the court than across it), a plant at the elbow (in the high post, as for flash cuts), then out across the court, away from the middle, to the ball's side; a turn of 60–120°. A flash cut by the same player during an L-cut is dropped: it was the L's first leg.
+
 **Types:**
+- **V-cut** and **L-cut:** above.
 - **Flash cut:** the flash cut above.
 - **Basket cut:** ends in the lane.
 - **Backdoor cut:** at the start, the cutter's nearest defender stands in the passing lane: between the cutter and the ball, within 1 m of the line between them. The cutter runs away from the ball and ends nearer the baseline than that defender, so behind them. A first version only asked that the defender be nearer the ball than the cutter. That's ordinary help-side positioning, and it labelled 6 of 16 cuts backdoor.
-- **Cut:** any other toward the rim (e.g. to the short corner). Curls, flares and UCLA cuts depend on screens, which aren't detected; V-cuts and L-cuts need sharp changes of direction, which the 1 s smoothing hides.
+- **Cut:** any other toward the rim (e.g. to the short corner). Curls, flares and UCLA cuts depend on screens, which aren't detected.
 
 **Give-and-go:** a cut toward the rim (not a flash) right after the cutter passed the ball: the pass is released before the cut starts, and the cut starts no later than 2 s after the catch. The event names the teammate they passed to, and says whether that teammate passed it back during the cut.
 
@@ -42,10 +61,10 @@ A run that isn't a cut toward the rim can still be a flash cut: a burst from the
 ## Output
 
 - **Console:** a line among the events, e.g. `19.8- 21.0 s  basket cut by #7 Vitaly Fridzon (Team 2), 6.5 -> 2.7 m from the rim, got the ball at 21.3 s`. A give-and-go adds `give-and-go after a pass to #1 ...`, and `got it back` when the return pass came.
-- **Game view:** a magenta `CUT`, `BASKET CUT`, `BACKDOOR`, `FLASH` or `GIVE & GO` tag over the cutter during the run, fading after it.
-- **Minimap:** a magenta arrow that grows with the run.
+- **Game view:** a magenta `CUT`, `BASKET CUT`, `BACKDOOR`, `FLASH`, `V-CUT`, `L-CUT` or `GIVE & GO` tag over the cutter during the run, fading after it.
+- **Minimap:** a magenta arrow that grows with the run; for V-cuts and L-cuts, two arrows through the plant.
 - **Panel:** the latest event line, e.g. `BASKET CUT  #7 > BALL`.
-- **Stats CSV:** `cuts` (flash cuts included), `cuts_got_ball`, `flash_cuts` and `give_and_goes` per player (summed over live shots with `--shots`).
+- **Stats CSV:** `cuts` (all types), `cuts_got_ball`, `flash_cuts`, `v_cuts`, `l_cuts` and `give_and_goes` per player (summed over live shots with `--shots`).
 
 ## Checked on the clips
 
@@ -69,10 +88,18 @@ None of the give-and-goes got the ball back. Looser flash limits (the high post 
 
 **The court path isn't the problem.** On the contact sheets, some "cuts" looked like a player barely moving. That was the camera panning with them. As a cross-check, each cut was also measured from the image: the end foot point carried back into the start frame by the camera motion measured from the image ([events.md](events.md)), and both points mapped with the start frame's single court fit. That agreed with the smoothed path in every case (start and end distances from the rim within 1 m), so the check isn't part of the detector.
 
+**V-cuts and L-cuts** were checked the same way. There are no L-cuts on these clips: only one plant passed every L condition but the last, and that run went across the middle of the lane, not out to the wing. Five V-cuts:
+
+| Result | V-cuts |
+|---|---|
+| Look like V-cuts | NCAA c003 7.6 s (#2, in to the defender, then out to the wing, and got the ball at 10.0 s), c007 17.5 s (down to the corner, back up to the wing), USA–Russia c014 9.6 s (a small V from the block) and 25.2 s (down the sideline, back up to the wing) |
+| Unclear | 2018 Women's World Cup c002 3.8 s: a short step in from the top, then back out. It may be a player stepping up to screen; it ends 3.7 m from the ball |
+
 ## Limits
 
 - **Only what the camera sees.** The broadcast camera follows the ball, so weak-side cuts are often off screen.
 - **Identity.** A cut is only as good as the player's identity. A box that jumps to another player can look like a burst of speed.
-- **Smoothed speeds.** Speeds are smoothed over 1 s, so a sharp plant-and-go reads as a gentler run, and the start of a cut is a little early.
+- **Smoothed speeds.** Speeds are smoothed over 1 s, so a sharp plant-and-go reads as a gentler run, and the start of a cut is a little early. V-cuts and L-cuts use a 0.5 s path for that reason.
+- **Turns near the edge of the view.** Court positions near the frame edge can sit outside the court (NCAA c007 17.5 s starts 0.9 m past the sideline), so a turn there is less exact.
 - **Flashes and screens.** A player running to the high post to set an off-ball screen looks like a flash cut. Only screens on the ball are ruled out (ending within 2.5 m of it).
 - **Thresholds were set by eye** on these clips. With no ground truth, the counts are a guide, not a measurement.

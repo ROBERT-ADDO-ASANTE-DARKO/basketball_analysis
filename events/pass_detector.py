@@ -427,11 +427,11 @@ def add_event_stats(player_stats, team_stats, events):
     Add event counts to the per-player and per-team stats: passes, passes received, pass distance,
     turnovers, steals, shots, makes, points, three-point attempts and makes, offensive and
     defensive rebounds, assists (events.find_assists), off-ball cuts and those that got the ball,
-    flash cuts and give-and-goes.
+    flash cuts, V-cuts, L-cuts and give-and-goes.
     """
     keys = ("passes", "passes_received", "pass_distance", "turnovers", "steals", "shots", "makes", "points",
             "threes", "threes_made", "offensive_rebounds", "defensive_rebounds", "assists", "cuts", "cuts_got_ball",
-            "flash_cuts", "give_and_goes")
+            "flash_cuts", "v_cuts", "l_cuts", "give_and_goes")
     for s in list(player_stats.values()) + list(team_stats.values()):
         s.update({k: 0.0 if k == "pass_distance" else 0 for k in keys})
 
@@ -467,7 +467,8 @@ def add_event_stats(player_stats, team_stats, events):
             add([player_stats.get(e["player"]), team], "cuts")
             if e["got_ball"] is not None:
                 add([player_stats.get(e["player"]), team], "cuts_got_ball")
-            if e["kind"] == "flash":
-                add([player_stats.get(e["player"]), team], "flash_cuts")
+            kinds = {"flash": "flash_cuts", "V": "v_cuts", "L": "l_cuts"}
+            if e["kind"] in kinds:
+                add([player_stats.get(e["player"]), team], kinds[e["kind"]])
             if e.get("give_and_go") is not None:
                 add([player_stats.get(e["player"]), team], "give_and_goes")

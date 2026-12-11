@@ -1,7 +1,7 @@
 """
 Off-ball cuts: an offensive player without the ball running hard toward the basket their team
 attacks, or flashing to the high post toward the ball, while the ball is live in their team's
-hands (docs/cuts.md).
+hands, or changing direction sharply to get open (V-cuts and L-cuts) (docs/cuts.md).
 
 From each player's smoothed court path (speed_and_distance: only frames with their own court fit,
 median-filtered and smoothed over 1 s), a cut is a run where:
@@ -20,7 +20,11 @@ high post (high_post_m from the baseline, at most high_post_y_m from the middle)
 min_closer_m nearer the ball, but not within screen_m of it (a player running to set a screen on
 the ball looks the same).
 
+V-cuts and L-cuts come from a sharper path (_turns): the plant and burst of a change of direction.
+
 Types:
+- "V": in toward the rim, then a sharp turn back out to the perimeter, toward the ball
+- "L": up the lane line to the elbow, then a sharp turn out to the wing on the ball's side
 - "flash": the flash cut above
 - "backdoor": at the start the cutter's nearest defender stands in the passing lane (within lane_m
   of the line from the cutter to the ball, between them), the cutter runs away from the ball, and
@@ -45,7 +49,8 @@ HALF = COURT_LENGTH / 2
 class CutDetector:
     def __init__(self, fps, min_speed=3.5, min_run_speed=2.5, min_m=3.0, max_s=2.5, max_start_m=9.5, min_closer_m=2.5,
                  max_end_m=5.5, transition_s=3.0, receive_s=1.0, shot_s=2.0, lane_m=1.0, min_flash_m=2.5,
-                 high_post_m=(4.0, 7.5), high_post_y_m=3.5, screen_m=2.5, give_go_s=2.0):
+                 high_post_m=(4.0, 7.5), high_post_y_m=3.5, screen_m=2.5, give_go_s=2.0, leg_s=0.8, min_in_m=1.0,
+                 min_out_m=2.0, min_out_speed=3.0, v_angle=90.0, l_angle=(60.0, 120.0), perimeter_m=5.0):
         self.fps = fps
         self.min_speed = min_speed
         self.min_run_speed = min_run_speed
@@ -63,8 +68,15 @@ class CutDetector:
         self.high_post_y_m = high_post_y_m
         self.screen_m = screen_m
         self.give_go = int(round(give_go_s * fps))
+        self.leg = int(round(leg_s * fps))
+        self.min_in_m = min_in_m
+        self.min_out_m = min_out_m
+        self.min_out_speed = min_out_speed
+        self.v_angle = v_angle
+        self.l_angle = l_angle
+        self.perimeter_m = perimeter_m
 
-    def detect(self, estimates, positions, holders, player_teams, team_possession, sides, events, dead=()):
+    def detect(self, estimates, positions, holders, player_teams, team_possession, sides, events, dead=(), sharp=None):
         """
         estimates:       speed_and_distance per frame {player ID: {"speed", "position"}}
         positions:       per frame {player ID: (x, y) metres}, for the defenders and the ball holder
@@ -72,11 +84,13 @@ class CutDetector:
         team_possession: per frame, the team that last held the ball
         sides:           {team: +1 attacking the basket at x = COURT_LENGTH, -1 at x = 0, or None}
         events:          shots, rebounds, passes, turnovers and possession events
+        sharp:           like estimates, but smoothed over a shorter window, for V-cuts and L-cuts
+                         (the 1 s smoothing rounds off their corners); None skips them
 
         Returns cut events {"type": "cut", "kind", "player", "team", "release" (first frame),
         "frame" (last frame), "from_xy", "to_xy", "from_rim", "to_rim", "peak_speed", "defender",
         "got_ball" (catch frame or None), "shot" (frame or None), "give_and_go" (player ID or None),
-        "returned"}, in order.
+        "returned"}, in order. V-cuts and L-cuts also have "corner_xy" and "corner" (frame).
         """
         n = len(holders)
         live = self._live_frames(n, holders, team_possession, sides, events, dead)
@@ -98,6 +112,12 @@ class CutDetector:
                 if cut:
                     self._classify(cut, positions, holders, player_teams, side)
                     cuts.append(cut)
+            if sharp is not None:
+                for turn in self._turns(estimates, sharp, positions, holders, pid, team, side, live):
+                    # A flash to the elbow that turns out to the wing is the first leg of an L-cut
+                    cuts = [c for c in cuts if not (c["player"] == pid and c["kind"] == "flash" and turn["kind"] == "L"
+                                                    and c["release"] <= turn["frame"] and turn["release"] <= c["frame"])]
+                    cuts.append(turn)
         cuts.sort(key=lambda c: c["release"])
         self._outcomes(cuts, events)
         return cuts
@@ -194,6 +214,80 @@ class CutDetector:
         rim = (COURT_LENGTH - RIM_X, MID_Y) if side > 0 else (RIM_X, MID_Y)
         return self._cut("flash", estimates, pid, team, a, b, p, q, math.dist(p, rim), math.dist(q, rim))
 
+    def _turns(self, estimates, sharp, positions, holders, pid, team, side, live):
+        """
+        V-cuts and L-cuts: a sharp change of direction off the ball, then a burst. At each frame t
+        (the plant), the leg in is the path over the leg frames before it and the leg out the path
+        over the leg frames after (on the sharp path). The in-leg must cover min_in_m, the out-leg
+        min_out_m, longer than the in-leg, with a peak of min_out_speed or more (from estimates: the
+        shorter smoothing lets camera-pan spikes through to speeds), all off the ball in a settled
+        possession.
+        - "L": the in-leg runs up the lane line, away from the baseline (more along the court than
+          across it), the plant is at the elbow (in the high post), and the out-leg goes across
+          the court, away from the middle, toward the ball's side; turn l_angle[0]-l_angle[1] degrees
+        - "V": a turn of v_angle degrees or more, the in-leg toward the rim, the out-leg away from
+          it and nearer the ball (but not within screen_m of it), ending outside the lane at least
+          perimeter_m from the rim
+        One turn per player per 2 legs (the sharpest).
+        """
+        n = len(holders)
+        baseline = COURT_LENGTH if side > 0 else 0.0
+        rim = (COURT_LENGTH - RIM_X, MID_Y) if side > 0 else (RIM_X, MID_Y)
+        lo, hi = self.high_post_m
+        L = self.leg
+
+        def pos(k):
+            e = sharp[k].get(pid) if 0 <= k < n else None
+            return e["position"] if e and e.get("position") is not None else None
+
+        found = []
+        for t in range(L, n - L):
+            if not all(live[k] == team and holders[k] != pid for k in range(t - L, t + L + 1)):
+                continue
+            p, c, q = pos(t - L), pos(t), pos(t + L)
+            if p is None or c is None or q is None or (c[0] - HALF) * side <= 0:
+                continue
+            vin, vout = (c[0] - p[0], c[1] - p[1]), (q[0] - c[0], q[1] - c[1])
+            din, dout = math.hypot(*vin), math.hypot(*vout)
+            if din < self.min_in_m or dout < self.min_out_m or dout <= din:
+                continue
+            speeds = [estimates[k][pid]["speed"] for k in range(t, t + L + 1)
+                      if estimates[k].get(pid, {}).get("speed") is not None]
+            if not speeds or max(speeds) < self.min_out_speed:
+                continue
+            cos = (vin[0] * vout[0] + vin[1] * vout[1]) / (din * dout)
+            angle = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+            ball = self._ball(positions, holders, t + L)
+            if ball is None:
+                continue
+            kind = None
+            up_lane = (abs(vin[0]) > abs(vin[1]) and abs(p[0] - baseline) < abs(c[0] - baseline)
+                       and abs(p[1] - MID_Y) <= self.high_post_y_m)
+            at_elbow = lo <= abs(c[0] - baseline) <= hi and abs(c[1] - MID_Y) <= self.high_post_y_m
+            out_wide = (abs(vout[1]) > abs(vout[0]) and abs(q[1] - MID_Y) > abs(c[1] - MID_Y)
+                        and (q[1] - MID_Y) * (ball[1] - MID_Y) > 0)
+            if up_lane and at_elbow and out_wide and self.l_angle[0] <= angle <= self.l_angle[1]:
+                kind = "L"
+            elif angle >= self.v_angle:
+                d_p, d_c, d_q = math.dist(p, rim), math.dist(c, rim), math.dist(q, rim)
+                in_lane = abs(q[0] - baseline) <= FREE_THROW_X and abs(q[1] - MID_Y) <= LANE_HALF_WIDTH
+                if (d_c < d_p and d_q > d_c and d_q >= self.perimeter_m and not in_lane
+                        and self.screen_m <= math.dist(q, ball) < math.dist(c, ball)):
+                    kind = "V"
+            if kind:
+                found.append((angle * max(speeds), t, kind, p, c, q, max(speeds)))
+        # The sharpest turn within each 2 legs
+        turns, taken = [], []
+        for score, t, kind, p, c, q, peak in sorted(found, reverse=True):
+            if any(abs(t - u) < 2 * L for u in taken):
+                continue
+            taken.append(t)
+            turns.append({"type": "cut", "kind": kind, "player": pid, "team": team, "release": t - L, "frame": t + L,
+                          "corner": t, "from_xy": p, "corner_xy": c, "to_xy": q, "from_rim": math.dist(p, rim),
+                          "to_rim": math.dist(q, rim), "peak_speed": peak, "defender": None, "got_ball": None,
+                          "shot": None, "give_and_go": None, "returned": False})
+        return turns
+
     def _classify(self, cut, positions, holders, player_teams, side):
         a, b, pid = cut["release"], cut["frame"], cut["player"]
         baseline = COURT_LENGTH if side > 0 else 0.0
@@ -232,7 +326,7 @@ class CutDetector:
             got = next((e for e in events if e["type"] == "pass" and e["to"] == c["player"]
                         and c["release"] <= e["catch"] <= c["frame"] + self.receive), None)
             c["got_ball"] = got["catch"] if got else None
-            if c["kind"] != "flash":
+            if c["kind"] not in ("flash", "V", "L"):
                 # Give-and-go: the cutter's own pass just before (released before the cut starts,
                 # caught at most give_go frames before it)
                 give = next((e for e in reversed(events) if e["type"] == "pass" and e["from"] == c["player"]

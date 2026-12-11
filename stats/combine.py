@@ -16,7 +16,7 @@ _PLAYER_SUMS = ("seconds", "distance", "distance_with_ball", "distance_without_b
                 "sprints", "ball_seconds", "touches", "passes", "passes_received", "pass_distance", "turnovers",
                 "steals", "shots", "makes", "points", "threes", "threes_made", "offensive_rebounds",
                 "defensive_rebounds", "assists", "cuts", "cuts_got_ball", "flash_cuts",
-                "give_and_goes")
+                "v_cuts", "l_cuts", "give_and_goes")
 _TEAM_EXTRA_SUMS = ("player_seconds", "possessions_transition", "possessions_half_court",
                     "possessions_front_court", "possessions_unknown",
                     "spacing_seconds_offense", "spacing_seconds_defense")
@@ -85,7 +85,7 @@ def combine_runs(runs):
         offset = run["start_frame"]
         for e in run["events"]:
             e = dict(e)
-            for k in ("frame", "start", "release", "catch", "got_ball"):
+            for k in ("frame", "start", "release", "catch", "got_ball", "corner"):
                 if isinstance(e.get(k), (int, np.integer)):
                     e[k] = int(e[k]) + offset
             for k in ("shooter", "assist", "from", "to", "player", "defender", "give_and_go"):

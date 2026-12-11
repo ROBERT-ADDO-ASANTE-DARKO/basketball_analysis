@@ -180,7 +180,10 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     fresh_homographies = get_court_homographies(court_keypoints, video_frames[0].shape, max_hold=0, player_tracks=player_tracks,
                                                 hoop_boxes=hoop_boxes, verified_only=verified_only)
     speed_estimator = SpeedAndDistanceEstimator(fps)
-    speed_and_distance = speed_estimator.estimate(court_positions(player_tracks, fresh_homographies), player_tracks)
+    fresh_positions = court_positions(player_tracks, fresh_homographies)
+    speed_and_distance = speed_estimator.estimate(fresh_positions, player_tracks)
+    # The same paths smoothed over 0.5 s, for the sharp turns of V-cuts and L-cuts (docs/cuts.md)
+    sharp_paths = SpeedAndDistanceEstimator(fps, smooth_window_s=0.5).estimate(fresh_positions, player_tracks)
 
     # Court positions for the minimap: smoothed where available, else the raw foot position
     referee_estimates = speed_estimator.estimate(court_positions(referee_tracks, fresh_homographies), referee_tracks)
@@ -245,7 +248,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # Off-ball cuts: a player without the ball running hard at the basket in a settled possession
     # (events/cut_detector.py, docs/cuts.md)
     cuts = CutDetector(fps).detect(speed_and_distance, player_positions, holders, player_teams, team_possession,
-                                   attacking_sides(events, holders, player_teams, player_positions), events, dead)
+                                   attacking_sides(events, holders, player_teams, player_positions), events, dead,
+                                   sharp=sharp_paths)
     events = sorted(events + cuts, key=event_frame)
     print_events(events, names, fps)
     referee_positions = positions_by_frame(referee_estimates, court_positions(referee_tracks, court_homographies), len(video_frames))
@@ -380,7 +384,8 @@ def print_events(events, labels, fps):
                    "front court": "started in the front court", "unknown": "not seen crossing half court"}[e["kind"]]
             print(f"  {e['start'] / fps:5.1f} s        Team {e['team']} gains the ball: {how}")
         elif e["type"] == "cut":
-            kind = {"basket": "basket cut", "backdoor": "backdoor cut", "flash": "flash cut", "cut": "cut"}[e["kind"]]
+            kind = {"basket": "basket cut", "backdoor": "backdoor cut", "flash": "flash cut", "V": "V-cut", "L": "L-cut",
+                    "cut": "cut"}[e["kind"]]
             give = (f", give-and-go after a pass to {name(e['give_and_go'])}" if e.get("give_and_go") is not None else "")
             got = "got it back" if e.get("returned") else "got the ball"
             outcome = (f", {got} at {e['got_ball'] / fps:.1f} s" + (" and shot" if e["shot"] is not None else "")
