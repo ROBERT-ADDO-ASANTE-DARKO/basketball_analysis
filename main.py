@@ -380,11 +380,13 @@ def print_events(events, labels, fps):
                    "front court": "started in the front court", "unknown": "not seen crossing half court"}[e["kind"]]
             print(f"  {e['start'] / fps:5.1f} s        Team {e['team']} gains the ball: {how}")
         elif e["type"] == "cut":
-            kind = {"basket": "basket cut", "backdoor": "backdoor cut", "cut": "cut"}[e["kind"]]
-            outcome = (f", got the ball at {e['got_ball'] / fps:.1f} s" + (" and shot" if e["shot"] is not None else "")
+            kind = {"basket": "basket cut", "backdoor": "backdoor cut", "flash": "flash cut", "cut": "cut"}[e["kind"]]
+            give = (f", give-and-go after a pass to {name(e['give_and_go'])}" if e.get("give_and_go") is not None else "")
+            got = "got it back" if e.get("returned") else "got the ball"
+            outcome = (f", {got} at {e['got_ball'] / fps:.1f} s" + (" and shot" if e["shot"] is not None else "")
                        if e["got_ball"] is not None else "")
             print(f"  {e['release'] / fps:5.1f}-{e['frame'] / fps:5.1f} s  {kind} by {name(e['player'])} (Team {e['team']}), "
-                  f"{e['from_rim']:.1f} -> {e['to_rim']:.1f} m from the rim{outcome}")
+                  f"{e['from_rim']:.1f} -> {e['to_rim']:.1f} m from the rim{give}{outcome}")
         elif e["type"] == "rebound":
             print(f"  {e['frame'] / fps:5.1f} s        {'offensive' if e['offensive'] else 'defensive'} rebound by {name(e['player'])} (Team {e['team']})")
         else:

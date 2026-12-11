@@ -23,7 +23,7 @@ Everything builds on what the pipeline already produces per frame:
 
 ## 2. Events from the sequence of ball holders
 
-**Status: done.** Passes and turnovers: see [events.md](events.md), with missed shots and rebounds kept apart from turnovers. Pressure, spacing and transition: see [team_metrics.md](team_metrics.md). Off-ball cuts (basket and backdoor cuts, and whether the cutter got the ball): see [cuts.md](cuts.md).
+**Status: done.** Passes and turnovers: see [events.md](events.md), with missed shots and rebounds kept apart from turnovers. Pressure, spacing and transition: see [team_metrics.md](team_metrics.md). Off-ball cuts (basket, backdoor and flash cuts, give-and-goes, and whether the cutter got the ball): see [cuts.md](cuts.md).
 
 | Stat | How |
 |---|---|

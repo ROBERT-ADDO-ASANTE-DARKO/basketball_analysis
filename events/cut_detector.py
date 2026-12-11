@@ -1,6 +1,7 @@
 """
 Off-ball cuts: an offensive player without the ball running hard toward the basket their team
-attacks, while the ball is live in their team's hands (docs/cuts.md).
+attacks, or flashing to the high post toward the ball, while the ball is live in their team's
+hands (docs/cuts.md).
 
 From each player's smoothed court path (speed_and_distance: only frames with their own court fit,
 median-filtered and smoothed over 1 s), a cut is a run where:
@@ -13,15 +14,26 @@ median-filtered and smoothed over 1 s), a cut is a run where:
    trailer running up the floor: SportsMOT v_5ekaksddqrc_c003 at 16.6 s started 11.9 m out),
    covers at least min_m, and ends at least min_closer_m nearer the rim and at most max_end_m from it.
 
+A run that fails 3 can still be a flash cut: it starts on the weak side (across the lane from the
+ball) or low (nearer the baseline than high_post_m[0]), outside the high post, covers at least min_flash_m, and ends in the
+high post (high_post_m from the baseline, at most high_post_y_m from the middle) at least
+min_closer_m nearer the ball, but not within screen_m of it (a player running to set a screen on
+the ball looks the same).
+
 Types:
+- "flash": the flash cut above
 - "backdoor": at the start the cutter's nearest defender stands in the passing lane (within lane_m
   of the line from the cutter to the ball, between them), the cutter runs away from the ball, and
   ends nearer the baseline than that defender: behind them
 - "basket": ends in the lane
-- "cut": any other (flashes to the elbow or the short corner; curls and V-cuts need screens)
+- "cut": any other toward the rim (to the short corner; curls and V-cuts need screens)
 
 Each cut gets the ball if a pass reaches the cutter during it or within receive_s after it; a shot
 by the cutter within shot_s after that catch makes it a cut to a shot.
+
+A cut toward the rim (not a flash) is a give-and-go when the cutter passed the ball and starts the
+cut before or within give_go_s after the catch: "give_and_go" is the teammate they passed to, and
+"returned" says whether that teammate passed it back to them during the cut.
 """
 import math
 
@@ -32,7 +44,8 @@ HALF = COURT_LENGTH / 2
 
 class CutDetector:
     def __init__(self, fps, min_speed=3.5, min_run_speed=2.5, min_m=3.0, max_s=2.5, max_start_m=9.5, min_closer_m=2.5,
-                 max_end_m=5.5, transition_s=3.0, receive_s=1.0, shot_s=2.0, lane_m=1.0):
+                 max_end_m=5.5, transition_s=3.0, receive_s=1.0, shot_s=2.0, lane_m=1.0, min_flash_m=2.5,
+                 high_post_m=(4.0, 7.5), high_post_y_m=3.5, screen_m=2.5, give_go_s=2.0):
         self.fps = fps
         self.min_speed = min_speed
         self.min_run_speed = min_run_speed
@@ -45,6 +58,11 @@ class CutDetector:
         self.receive = int(round(receive_s * fps))
         self.shot = int(round(shot_s * fps))
         self.lane_m = lane_m
+        self.min_flash_m = min_flash_m
+        self.high_post_m = high_post_m
+        self.high_post_y_m = high_post_y_m
+        self.screen_m = screen_m
+        self.give_go = int(round(give_go_s * fps))
 
     def detect(self, estimates, positions, holders, player_teams, team_possession, sides, events, dead=()):
         """
@@ -57,7 +75,8 @@ class CutDetector:
 
         Returns cut events {"type": "cut", "kind", "player", "team", "release" (first frame),
         "frame" (last frame), "from_xy", "to_xy", "from_rim", "to_rim", "peak_speed", "defender",
-        "got_ball" (catch frame or None), "shot" (frame or None)}, in order.
+        "got_ball" (catch frame or None), "shot" (frame or None), "give_and_go" (player ID or None),
+        "returned"}, in order.
         """
         n = len(holders)
         live = self._live_frames(n, holders, team_possession, sides, events, dead)
@@ -74,6 +93,8 @@ class CutDetector:
                     continue
                 f = run[1]
                 cut = self._check(estimates, pid, team, side, *run)
+                if cut is None:
+                    cut = self._flash(estimates, positions, holders, pid, team, side, *run)
                 if cut:
                     self._classify(cut, positions, holders, player_teams, side)
                     cuts.append(cut)
@@ -135,15 +156,50 @@ class CutDetector:
         if (math.dist(p, q) < self.min_m or d0 > self.max_start_m or d0 - d1 < self.min_closer_m
                 or d1 > self.max_end_m):
             return None
-        return {"type": "cut", "kind": "cut", "player": pid, "team": team, "release": a, "frame": b - 1,
+        return self._cut("cut", estimates, pid, team, a, b, p, q, d0, d1)
+
+    def _cut(self, kind, estimates, pid, team, a, b, p, q, d0, d1):
+        return {"type": "cut", "kind": kind, "player": pid, "team": team, "release": a, "frame": b - 1,
                 "from_xy": p, "to_xy": q, "from_rim": d0, "to_rim": d1,
                 "peak_speed": max(estimates[k][pid]["speed"] for k in range(a, b)),
-                "defender": None, "got_ball": None, "shot": None}
+                "defender": None, "got_ball": None, "shot": None, "give_and_go": None, "returned": False}
+
+    def _ball(self, positions, holders, f):
+        """Where the ball is at frame f: its holder's position then, or the last holder's before."""
+        for k in range(f, max(-1, f - 2 * self.max_frames), -1):
+            if holders[k] is not None:
+                return positions[f].get(holders[k])
+        return None
+
+    def _flash(self, estimates, positions, holders, pid, team, side, a, b):
+        """A flash cut to the high post, toward the ball (module docstring), or None."""
+        a = max(a, b - self.max_frames)
+        p, q = estimates[a][pid]["position"], estimates[b - 1][pid]["position"]
+        if p is None or q is None or (p[0] - HALF) * side <= 0 or math.dist(p, q) < self.min_flash_m:
+            return None
+        baseline = COURT_LENGTH if side > 0 else 0.0
+        lo, hi = self.high_post_m
+        in_post = lambda xy: lo <= abs(xy[0] - baseline) <= hi and abs(xy[1] - MID_Y) <= self.high_post_y_m
+        if not in_post(q) or in_post(p):
+            return None                                     # doesn't end in the high post, or was already there
+        ball0, ball1 = self._ball(positions, holders, a), self._ball(positions, holders, b - 1)
+        if ball0 is None or ball1 is None:
+            return None
+        low = abs(p[0] - baseline) < lo
+        weak = (p[1] - MID_Y) * (ball0[1] - MID_Y) < 0 and abs(p[1] - MID_Y) > LANE_HALF_WIDTH
+        if not (low or weak):
+            return None                                     # not from the weak side or the low post
+        if math.dist(p, ball1) - math.dist(q, ball1) < self.min_closer_m or math.dist(q, ball1) < self.screen_m:
+            return None                                     # not toward the ball, or onto it (a screen)
+        rim = (COURT_LENGTH - RIM_X, MID_Y) if side > 0 else (RIM_X, MID_Y)
+        return self._cut("flash", estimates, pid, team, a, b, p, q, math.dist(p, rim), math.dist(q, rim))
 
     def _classify(self, cut, positions, holders, player_teams, side):
         a, b, pid = cut["release"], cut["frame"], cut["player"]
         baseline = COURT_LENGTH if side > 0 else 0.0
         q = cut["to_xy"]
+        if cut["kind"] == "flash":
+            return
         if abs(q[0] - baseline) <= FREE_THROW_X and abs(q[1] - MID_Y) <= LANE_HALF_WIDTH:
             cut["kind"] = "basket"
         # The ball at the start: its holder then, or the last one before
@@ -173,8 +229,17 @@ class CutDetector:
 
     def _outcomes(self, cuts, events):
         for c in cuts:
-            c["got_ball"] = next((e["catch"] for e in events if e["type"] == "pass" and e["to"] == c["player"]
-                                  and c["release"] <= e["catch"] <= c["frame"] + self.receive), None)
+            got = next((e for e in events if e["type"] == "pass" and e["to"] == c["player"]
+                        and c["release"] <= e["catch"] <= c["frame"] + self.receive), None)
+            c["got_ball"] = got["catch"] if got else None
+            if c["kind"] != "flash":
+                # Give-and-go: the cutter's own pass just before (released before the cut starts,
+                # caught at most give_go frames before it)
+                give = next((e for e in reversed(events) if e["type"] == "pass" and e["from"] == c["player"]
+                             and e["release"] <= c["release"] <= e["catch"] + self.give_go), None)
+                if give is not None:
+                    c["give_and_go"] = give["to"]
+                    c["returned"] = got is not None and got["from"] == give["to"]
             if c["got_ball"] is not None:
                 c["shot"] = next((e["frame"] for e in events if e["type"] == "shot" and e["shooter"] == c["player"]
                                   and c["got_ball"] <= e["frame"] <= c["got_ball"] + self.shot), None)

@@ -3,7 +3,7 @@ Overlays for passes, turnovers, shots and rebounds (events.PassDetector, events.
 - in the game view: a curved arrow from passer to receiver that draws itself while the ball is
   in the air and fades after the catch; a "STEAL" burst around the player who took the ball; a
   shot arc from the shooter to the hoop, with "+2" / "+3" bursting from the rim on a make; a
-  "REBOUND" tag on the rebounder; a "CUT" tag on an off-ball cutter while they cut (events.CutDetector)
+  "REBOUND" tag on the rebounder; a "CUT" tag on an off-ball cutter while they cut ("BASKET CUT", "BACKDOOR", "FLASH", "GIVE & GO") (events.CutDetector)
 - on the minimap: passes as arrows between the players' court positions, shots as arrows to the
   basket, cuts as arrows that grow with the cutter's run
 - under the possession bar: each team's passes, turnovers, field goals and rebounds so far, and
@@ -111,7 +111,8 @@ class EventsDrawer:
         x1, y1, x2, y2 = players[e["player"]]["bbox"]
         age = self._age(e, frame_num)
         alpha = 1.0 if age < 0 else _fade(age, self.hold_s, self.fade_s)
-        text = {"basket": "BASKET CUT", "backdoor": "BACKDOOR"}.get(e["kind"], "CUT")
+        text = "GIVE & GO" if e.get("give_and_go") is not None else \
+            {"basket": "BASKET CUT", "backdoor": "BACKDOOR", "flash": "FLASH"}.get(e["kind"], "CUT")
         # Over the head, or on the chest when the head is under the minimap and panels (drawn on top later)
         x, y = (x1 + x2) / 2, y1 - 12
         left = (frame.shape[1] - self.width) / 2
@@ -268,7 +269,8 @@ class EventsDrawer:
                 return f"{e['kind'].upper()}  Team {e['team']}  {e['seconds']:.1f} s to half court", team_color
             return f"Team {e['team']} gains the ball", team_color
         if e["type"] == "cut":
-            kind = {"basket": "BASKET CUT", "backdoor": "BACKDOOR CUT"}.get(e["kind"], "CUT")
+            kind = "GIVE & GO" if e.get("give_and_go") is not None else \
+                {"basket": "BASKET CUT", "backdoor": "BACKDOOR CUT", "flash": "FLASH CUT"}.get(e["kind"], "CUT")
             got = "  > BALL" if e["got_ball"] is not None else ""
             return f"{kind}  {self._label(e['player'])}{got}", CUT_COLOR
         return f"{'OFF' if e['offensive'] else 'DEF'} REBOUND  {self._label(e['player'])}", team_color

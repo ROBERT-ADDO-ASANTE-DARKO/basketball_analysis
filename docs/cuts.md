@@ -1,6 +1,6 @@
 # Off-ball cuts
 
-An off-ball cut is a player without the ball running hard at the basket while their team has it. The code is in `events/cut_detector.py`. Everything comes from smoothed court positions and speeds ([speed_and_distance.md](speed_and_distance.md)), the cleaned ball holders and team possession ([events.md](events.md)), and which basket each team attacks ([team_metrics.md](team_metrics.md#transition-vs-half-court)).
+An off-ball cut is a player without the ball running hard at the basket, or flashing to the high post toward the ball, while their team has it. The code is in `events/cut_detector.py`. Everything comes from smoothed court positions and speeds ([speed_and_distance.md](speed_and_distance.md)), the cleaned ball holders and team possession ([events.md](events.md)), and which basket each team attacks ([team_metrics.md](team_metrics.md#transition-vs-half-court)).
 
 ## What counts as a cut
 
@@ -17,20 +17,35 @@ A run by one player where all of these hold:
 | Covers at least 3 m | | |
 | Ends at least 2.5 m nearer the rim, and at most 5.5 m from it | | Toward the basket, not along the perimeter |
 
+## Flash cuts
+
+A run that isn't a cut toward the rim can still be a flash cut: a burst from the weak side or the low post into the high post, toward the ball. It must also meet the first five conditions above (off the ball, live, settled, fast, short), and:
+
+| Condition | Value | Why |
+|---|---|---|
+| Starts on the weak side or low | Across the lane from the ball (more than the lane's half width from the middle, on the other side), or less than 4 m from the baseline | A flash comes from where the defence isn't looking |
+| Starts outside the high post | | A player already at the elbow isn't flashing to it |
+| Covers at least 2.5 m | | Shorter than a cut to the rim |
+| Ends in the high post | 4–7.5 m from the baseline, at most 3.5 m from the middle | The free-throw line and the elbows |
+| Ends toward the ball | At least 2.5 m nearer it than at the start, but not within 2.5 m of it | Within 2.5 m is more likely a player running up to set a screen on the ball |
+
 **Types:**
+- **Flash cut:** the flash cut above.
 - **Basket cut:** ends in the lane.
 - **Backdoor cut:** at the start, the cutter's nearest defender stands in the passing lane: between the cutter and the ball, within 1 m of the line between them. The cutter runs away from the ball and ends nearer the baseline than that defender, so behind them. A first version only asked that the defender be nearer the ball than the cutter. That's ordinary help-side positioning, and it labelled 6 of 16 cuts backdoor.
-- **Cut:** any other (a flash to the elbow or the short corner). Curls, V-cuts and flares depend on screens, which aren't detected.
+- **Cut:** any other toward the rim (e.g. to the short corner). Curls, flares and UCLA cuts depend on screens, which aren't detected; V-cuts and L-cuts need sharp changes of direction, which the 1 s smoothing hides.
+
+**Give-and-go:** a cut toward the rim (not a flash) right after the cutter passed the ball: the pass is released before the cut starts, and the cut starts no later than 2 s after the catch. The event names the teammate they passed to, and says whether that teammate passed it back during the cut.
 
 **Outcome:** a cut **got the ball** if a pass reaches the cutter during it or within 1 s after. If the cutter then shoots within 2 s of the catch, it's a cut to a shot.
 
 ## Output
 
-- **Console:** a line among the events, e.g. `19.8- 21.0 s  basket cut by #7 Vitaly Fridzon (Team 2), 6.5 -> 2.7 m from the rim, got the ball at 21.3 s`.
-- **Game view:** a magenta `CUT`, `BASKET CUT` or `BACKDOOR` tag over the cutter during the run, fading after it.
+- **Console:** a line among the events, e.g. `19.8- 21.0 s  basket cut by #7 Vitaly Fridzon (Team 2), 6.5 -> 2.7 m from the rim, got the ball at 21.3 s`. A give-and-go adds `give-and-go after a pass to #1 ...`, and `got it back` when the return pass came.
+- **Game view:** a magenta `CUT`, `BASKET CUT`, `BACKDOOR`, `FLASH` or `GIVE & GO` tag over the cutter during the run, fading after it.
 - **Minimap:** a magenta arrow that grows with the run.
 - **Panel:** the latest event line, e.g. `BASKET CUT  #7 > BALL`.
-- **Stats CSV:** `cuts` and `cuts_got_ball` per player (summed over live shots with `--shots`).
+- **Stats CSV:** `cuts` (flash cuts included), `cuts_got_ball`, `flash_cuts` and `give_and_goes` per player (summed over live shots with `--shots`).
 
 ## Checked on the clips
 
@@ -42,6 +57,16 @@ There's no ground truth for cuts. The detector was run on all 19 videos and ever
 | Look like real cuts | 9: NCAA c001 8.6 s (Baker) and 29.9 s (Coleby), c005 17.6 s (Early), c008 22.5 s (Harrison), FIBA Asia 12.2 s (Pingris), 2018 Women's World Cup c003 7.8 s (Griner) and c004 3.0 s (Charles), USA–Russia c012 19.8 s (Fridzon, got the ball) and c014 33.1 s (Love) |
 | Unclear on a contact sheet | 7: NCAA c001 6.8, 17.5 and 22.5 s, c007 25.1 s, 2018 c003 35.0 s (early offence, 4.5 s after an inbound), USA–Russia c008 10.2 s (a move under the basket as a shot goes up), c014 24.2 s |
 
+**Flash cuts and give-and-goes** were added later and checked the same way, from the pass (for a give-and-go) to 0.5 s after the run. The 16 cuts toward the rim didn't change. All three new detections look right:
+
+| | |
+|---|---|
+| Flash cut | NCAA c001 30.0 s: #11 from the right block across to the left elbow, toward the ball |
+| Give-and-go | NCAA c001 29.9 s: #20 passes, then cuts down the middle (the basket cut above) |
+| Give-and-go | NCAA c008 22.5 s: #5 hands off at the wing, then cuts through the lane to the far block (the cut above) |
+
+None of the give-and-goes got the ball back. Looser flash limits (the high post 3.5–8.5 m from the baseline and 4.5 m from the middle, 2 m covered, 1.5 m from the ball) found two more: a pop from the short corner to the wing (FIBA Asia 24.3 s), which isn't a flash, and a run from 10.3 m out at 7.8 m/s (2018 c003 14.9 s), which looks like transition. So the limits stayed as above.
+
 **The court path isn't the problem.** On the contact sheets, some "cuts" looked like a player barely moving. That was the camera panning with them. As a cross-check, each cut was also measured from the image: the end foot point carried back into the start frame by the camera motion measured from the image ([events.md](events.md)), and both points mapped with the start frame's single court fit. That agreed with the smoothed path in every case (start and end distances from the rim within 1 m), so the check isn't part of the detector.
 
 ## Limits
@@ -49,4 +74,5 @@ There's no ground truth for cuts. The detector was run on all 19 videos and ever
 - **Only what the camera sees.** The broadcast camera follows the ball, so weak-side cuts are often off screen.
 - **Identity.** A cut is only as good as the player's identity. A box that jumps to another player can look like a burst of speed.
 - **Smoothed speeds.** Speeds are smoothed over 1 s, so a sharp plant-and-go reads as a gentler run, and the start of a cut is a little early.
+- **Flashes and screens.** A player running to the high post to set an off-ball screen looks like a flash cut. Only screens on the ball are ruled out (ending within 2.5 m of it).
 - **Thresholds were set by eye** on these clips. With no ground truth, the counts are a guide, not a measurement.
