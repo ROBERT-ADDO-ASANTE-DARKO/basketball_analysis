@@ -428,12 +428,12 @@ def add_event_stats(player_stats, team_stats, events):
     turnovers, steals, shots, makes, points, three-point attempts and makes, offensive and
     defensive rebounds, assists (events.find_assists), off-ball cuts and those that got the ball,
     flash cuts, V-cuts, L-cuts and give-and-goes, and off-ball screens set and used (with curls, flares
-    and UCLA cuts off them).
+    and UCLA cuts off them), and picks set and used (with rolls and pops by the screener).
     """
     keys = ("passes", "passes_received", "pass_distance", "turnovers", "steals", "shots", "makes", "points",
             "threes", "threes_made", "offensive_rebounds", "defensive_rebounds", "assists", "cuts", "cuts_got_ball",
             "flash_cuts", "v_cuts", "l_cuts", "give_and_goes", "screens_set", "screens_used", "curls", "flares",
-            "ucla_cuts")
+            "ucla_cuts", "picks_set", "picks_used", "pick_rolls", "pick_pops")
     for s in list(player_stats.values()) + list(team_stats.values()):
         s.update({k: 0.0 if k == "pass_distance" else 0 for k in keys})
 
@@ -465,6 +465,11 @@ def add_event_stats(player_stats, team_stats, events):
                     add(who, "threes_made")
         elif e["type"] == "rebound":
             add([player_stats.get(e["player"]), team], "offensive_rebounds" if e["offensive"] else "defensive_rebounds")
+        elif e["type"] == "pick":
+            add([player_stats.get(e["screener"]), team], "picks_set")
+            add([player_stats.get(e["handler"])], "picks_used")
+            if e["kind"] in ("roll", "pop"):
+                add([player_stats.get(e["screener"]), team], "pick_rolls" if e["kind"] == "roll" else "pick_pops")
         elif e["type"] == "screen":
             add([player_stats.get(e["screener"]), team], "screens_set")
             add([player_stats.get(e["cutter"])], "screens_used")

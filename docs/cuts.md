@@ -1,4 +1,4 @@
-# Off-ball cuts and screens
+# Off-ball cuts, screens and pick-and-roll
 
 An off-ball cut is a player without the ball running hard at the basket, or flashing to the high post toward the ball, while their team has it. The code is in `events/cut_detector.py`. Everything comes from smoothed court positions and speeds ([speed_and_distance.md](speed_and_distance.md)), the cleaned ball holders and team possession ([events.md](events.md)), and which basket each team attacks ([team_metrics.md](team_metrics.md#transition-vs-half-court)).
 
@@ -70,6 +70,20 @@ Each screener and cutter pair gives one screen per 2 s (the closest pass). When 
 
 A cut by the cutter that overlaps the screen is marked as set up by it, and the screen notes the cut. They're one play, drawn once.
 
+## Pick-and-roll
+
+A pick is a screen on the ball: a teammate next to the ball handler's path and the handler dribbling close past them, with the handler's defender behind. The code is in `events/pick_detector.py`; picks come in the same event list. At the frame where the handler passes closest by the screener, in a live, settled possession:
+
+| Condition | Value | Why |
+|---|---|---|
+| The handler has the ball | At least 40% of the 0.6 s either side, and nobody else holds it | Holds drop out for a frame or two during dribbles |
+| The screener is set | At most 2.5 m/s, and seen in at least 75% of the window | Looser than for off-ball screens: a screener arrives, sets and rolls within about a second, and the 1 s smoothing blurs the stop. At 1.5 m/s, the roll in 2018 c003 21.3 s was missed |
+| The handler is moving | At least 1 m/s, covering at least 1 m over the window, past the screener, at most 2 m from them | |
+| The handler was guarded | An opponent within 3 m at the start | |
+| Where | Front court, 4.5–10 m from the rim | A ball screen is set away from the basket. The two candidates nearer the rim were post play (NCAA c005 12.3 s, 2018 c003 8.6 s) |
+
+**After the pick,** over 1.5 s, the screener **rolls** (ends at least 1.5 m nearer the rim), **pops** (at least 1.5 m farther) or neither. The **outcome** is the handler's next action within 2.5 s: a pass to the screener, a shot, another pass, or a turnover. It's a **switch** when the handler's nearest opponent afterwards is the one that stood nearest the screener before.
+
 **Types:**
 - **V-cut** and **L-cut:** above.
 - **Flash cut:** the flash cut above.
@@ -86,9 +100,10 @@ A cut by the cutter that overlaps the screen is marked as set up by it, and the 
 - **Console:** a line among the events, e.g. `19.8- 21.0 s  basket cut by #7 Vitaly Fridzon (Team 2), 6.5 -> 2.7 m from the rim, got the ball at 21.3 s`. A give-and-go adds `give-and-go after a pass to #1 ...`, and `got it back` when the return pass came.
 - **Game view:** a magenta `CUT`, `BASKET CUT`, `BACKDOOR`, `FLASH`, `V-CUT`, `L-CUT` or `GIVE & GO` tag over the cutter during the run, fading after it.
 - **Minimap:** a magenta arrow that grows with the run; for V-cuts and L-cuts, two arrows through the plant. A screen is a short magenta bar across the cutter's path at the screener, as in a play diagram.
+- **Picks:** `PICK & ROLL`, `PICK & POP` or `PICK` over the screener; on the minimap, a bar across the handler's path and the screener's roll or pop. Console: `41.8 s  pick-and-roll: #20 ... screens for #23 ... (Team 1), +0.2 m from the defender, the defenders switched, then pass`.
 - **Screens:** `SCREEN` over the screener and `CURL`, `FLARE`, `UCLA CUT` or `OFF SCREEN` (or the cut it set up) over the cutter. Console: `8.8 s  screen by #11 ... for #31 ... (Team 1): curl off it, +4.1 m from the defender`. Panel: `SCREEN  #11 for #31  CURL`.
 - **Panel:** the latest event line, e.g. `BASKET CUT  #7 > BALL`.
-- **Stats CSV:** `cuts` (all types), `cuts_got_ball`, `flash_cuts`, `v_cuts`, `l_cuts`, `give_and_goes`, and for screens `screens_set` (screener), `screens_used` (cutter), `curls`, `flares` and `ucla_cuts` per player (summed over live shots with `--shots`).
+- **Stats CSV:** `cuts` (all types), `cuts_got_ball`, `flash_cuts`, `v_cuts`, `l_cuts`, `give_and_goes`, and for screens `screens_set` (screener), `screens_used` (cutter), `curls`, `flares` and `ucla_cuts`, and for picks `picks_set` (screener), `picks_used` (handler), `pick_rolls` and `pick_pops` (screener) per player (summed over live shots with `--shots`).
 
 ## Checked on the clips
 
@@ -129,6 +144,16 @@ None of the give-and-goes got the ball back. Looser flash limits (the high post 
 
 The three wrong ones are gone: a screener seen for one frame (NCAA c007 4.3 s), a crossing near half court (2018 c001 3.2 s), and 2018 c003 17.4 s, where the "screener" wears the other team's jersey: a defender with the wrong team label. That kind of error can't be ruled out from positions.
 
+**Picks** were checked the same way, with the screener, the handler and the handler's defender boxed. A first rule (handler holding 60% of the window, screener at most 1.5 m/s, within 1.5 m) found 4, all real. Looser limits found 13; with the 4.5 m minimum from the rim, 11 remain:
+
+| Result | Picks |
+|---|---|
+| Look real | NCAA c003 41.8 s (VanVleet off #20, who rolls), c005 4.2 s (a ball screen by #44), c008 28.9 s and 32.2 s (#15 screens twice; the handler drives into the lane), 2018 Women's World Cup c003 21.3 s (a roll, then a pass to the screener) and 44.8 s (a screen at the elbow, then a pass to the screener), c005 35.9 s |
+| Plausible | 2018 c002 3.2 s (a screen at the top, the screener rolls), c005 26.9 s |
+| Unclear | NCAA c001 21.6 s (the screener keeps moving), USA–Russia c014 32.2 s (the handler doesn't use the screen) |
+
+The separation is mostly near zero or negative on picks: the handler's defender usually fights over or under the screen and stays close. Switches aren't checked by eye.
+
 ## Limits
 
 - **Only what the camera sees.** The broadcast camera follows the ball, so weak-side cuts are often off screen.
@@ -136,6 +161,7 @@ The three wrong ones are gone: a screener seen for one frame (NCAA c007 4.3 s), 
 - **Smoothed speeds.** Speeds are smoothed over 1 s, so a sharp plant-and-go reads as a gentler run, and the start of a cut is a little early. V-cuts and L-cuts use a 0.5 s path for that reason.
 - **Turns near the edge of the view.** Court positions near the frame edge can sit outside the court (NCAA c007 17.5 s starts 0.9 m past the sideline), so a turn there is less exact.
 - **Flashes and screens.** A player running to the high post to set an off-ball screen looks like a flash cut. Only screens on the ball are ruled out (ending within 2.5 m of it).
+- **Picks need the ball.** A pick is found only where the holder is known; a hold lost for most of the window (a fast dribble, the ball hidden) hides it.
 - **Screens need both teams right.** A defender labelled as the cutter's teammate looks like a screener. Screens in a crowd also suffer most from identity swaps.
 - **The screen's kind is from 1 s after.** A cutter who flares, then cuts to the rim, is a flare off the screen and a basket cut after it.
 - **Thresholds were set by eye** on these clips. With no ground truth, the counts are a guide, not a measurement.

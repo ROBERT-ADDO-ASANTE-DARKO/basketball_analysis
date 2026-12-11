@@ -42,6 +42,7 @@ cut before or within give_go_s after the catch: "give_and_go" is the teammate th
 import math
 
 from court_keypoints.court_template import COURT_LENGTH, FREE_THROW_X, LANE_HALF_WIDTH, MID_Y, RIM_X
+from events.pick_detector import PickDetector
 from events.screen_detector import ScreenDetector
 
 HALF = COURT_LENGTH / 2
@@ -94,7 +95,7 @@ class CutDetector:
         "got_ball" (catch frame or None), "shot" (frame or None), "give_and_go" (player ID or None),
         "returned", "screen" (the screener, if a screen set it up)}, in order. V-cuts and L-cuts also
         have "corner_xy" and "corner" (frame). With sharp, off-ball screen events
-        (ScreenDetector.detect) come in the same list.
+        (ScreenDetector.detect) and picks (PickDetector.detect) come in the same list.
         """
         n = len(holders)
         live = self._live_frames(n, holders, team_possession, sides, events, dead)
@@ -129,7 +130,9 @@ class CutDetector:
         # Off-ball screens (events/screen_detector.py), with any cut they set up
         screens = ScreenDetector(self.fps).detect(estimates, sharp, positions, holders, player_teams, sides, live, events)
         ScreenDetector.link(screens, cuts)
-        return sorted(cuts + screens, key=lambda c: c["release"])
+        # On-ball screens: pick-and-roll and pick-and-pop (events/pick_detector.py)
+        picks = PickDetector(self.fps).detect(estimates, sharp, positions, holders, player_teams, sides, live, events)
+        return sorted(cuts + screens + picks, key=lambda c: c["release"])
 
     def _live_frames(self, n, holders, team_possession, sides, events, dead):
         """Per frame, the team on offence in a live, settled possession, or None."""

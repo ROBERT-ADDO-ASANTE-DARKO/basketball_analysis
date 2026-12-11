@@ -17,7 +17,8 @@ def write_stats_csv(player_stats, output_path, players=None, names=None):
                "max_speed_kmh", "sprints", "ball_seconds", "touches", "passes", "passes_received", "pass_distance",
                "turnovers", "steals", "shots", "makes", "points", "threes", "threes_made", "offensive_rebounds",
                "defensive_rebounds", "assists", "cuts", "cuts_got_ball", "flash_cuts", "v_cuts", "l_cuts", "give_and_goes",
-               "screens_set", "screens_used", "curls", "flares", "ucla_cuts", "pressure_m", "tight_share",
+               "screens_set", "screens_used", "curls", "flares", "ucla_cuts",
+               "picks_set", "picks_used", "pick_rolls", "pick_pops", "pressure_m", "tight_share",
                *[f"{name}_seconds" for name, _, _ in SPEED_ZONES], *[f"{zone}_seconds" for zone in COURT_ZONES]]
     with open(output_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)

@@ -5,9 +5,11 @@ Overlays for passes, turnovers, shots and rebounds (events.PassDetector, events.
   shot arc from the shooter to the hoop, with "+2" / "+3" bursting from the rim on a make; a
   "REBOUND" tag on the rebounder; a "CUT" tag on an off-ball cutter while they cut ("BASKET CUT",
   "BACKDOOR", "FLASH", "V-CUT", "L-CUT", "GIVE & GO") (events.CutDetector); "SCREEN" on an off-ball
-  screener with "CURL", "FLARE", "UCLA CUT" or "OFF SCREEN" on the cutter (events.ScreenDetector)
+  screener with "CURL", "FLARE", "UCLA CUT" or "OFF SCREEN" on the cutter (events.ScreenDetector);
+  "PICK & ROLL", "PICK & POP" or "PICK" on a ball screener (events.PickDetector)
 - on the minimap: passes as arrows between the players' court positions, shots as arrows to the
-  basket, cuts as arrows that grow with the cutter's run, screens as a bar across the cutter's path
+  basket, cuts as arrows that grow with the cutter's run, screens and picks as a bar across the path off them, with
+  the screener's roll or pop
 - under the possession bar: each team's passes, turnovers, field goals and rebounds so far, and
   the latest event
 """
@@ -22,6 +24,7 @@ from events import event_frame
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 STEAL_COLOR = (0, 215, 255)      # gold (BGR): stands out from both team colors
 SCORE_COLOR = (80, 255, 120)     # green for a made shot
+PICK_TEXT = {"roll": "PICK & ROLL", "pop": "PICK & POP", "none": "PICK"}
 CUT_COLOR = (255, 0, 255)        # magenta: a cut is a run, not a ball event; unlike any team colour so far
 
 
@@ -92,7 +95,7 @@ class EventsDrawer:
         for frame_num, frame in enumerate(video_frames):
             players = player_tracks[frame_num]
             for e in events:
-                done = (frame_num - e["end"]) / self.fps if e["type"] == "screen" else self._age(e, frame_num)
+                done = (frame_num - e["end"]) / self.fps if e["type"] in ("screen", "pick") else self._age(e, frame_num)
                 if frame_num < self._start(e) or done > self.hold_s + self.fade_s:
                     continue
                 if e["type"] == "pass":
@@ -107,6 +110,8 @@ class EventsDrawer:
                                              self.team_colors.get(e["team"], (255, 255, 255)))
                 elif e["type"] == "cut" and e.get("screen") is None:
                     frame = self._draw_cut(frame, e, frame_num, players)
+                elif e["type"] == "pick":
+                    frame = self._draw_tag(frame, e, e["screener"], PICK_TEXT[e["kind"]], frame_num, players)
                 elif e["type"] == "screen":
                     frame = self._draw_tag(frame, e, e["screener"], "SCREEN", frame_num, players)
                     frame = self._draw_tag(frame, e, e["cutter"], self._screen_text(e), frame_num, players)
@@ -132,8 +137,8 @@ class EventsDrawer:
             return frame
         x1, y1, x2, y2 = players[pid]["bbox"]
         age = self._age(e, frame_num)
-        if e["type"] == "screen":
-            age = (frame_num - e["end"]) / self.fps          # held through the cutter's path off the screen
+        if e["type"] in ("screen", "pick"):
+            age = (frame_num - e["end"]) / self.fps          # held through the path after the screen
         alpha = 1.0 if age < 0 else _fade(age, self.hold_s, self.fade_s)
         # Over the head, or on the chest when the head is under the minimap and panels (drawn on top later)
         x, y = (x1 + x2) / 2, y1 - 12
@@ -250,6 +255,22 @@ class EventsDrawer:
                 if p is None and 0 <= e["release"] < num_frames:
                     p = positions[e["release"]].get(e["shooter"])
                 q = None if p is None else ((RIM_X, MID_Y) if p[0] < COURT_LENGTH / 2 else (COURT_LENGTH - RIM_X, MID_Y))
+            elif e["type"] == "pick":
+                # A bar across the handler's path at the screener, and the screener's roll or pop
+                xy, a, q, r = e["xy"], e["from_xy"], e["to_xy"], e["roll_xy"]
+                dx, dy = q[0] - a[0], q[1] - a[1]
+                norm = max(math.hypot(dx, dy), 1e-6)
+                half = (-dy / norm * 0.8, dx / norm * 0.8)
+                bar = ((xy[0] - half[0], xy[1] - half[1]), (xy[0] + half[0], xy[1] + half[1]))
+                start, mid, end = e["release"], e["frame"], e["end"]
+                last = min(num_frames, end + int((self.hold_s + self.fade_s) * self.fps) + 1)
+                for f in range(start, last):
+                    opacity = 1.0 if f <= end else _fade((f - end) / self.fps, self.hold_s, self.fade_s)
+                    lines[f].append((bar[0], bar[1], CUT_COLOR, opacity, False))
+                    if e["kind"] in ("roll", "pop") and r is not None and f > mid:
+                        t = min(1.0, (f - mid) / max(1, end - mid))
+                        lines[f].append((xy, (xy[0] + t * (r[0] - xy[0]), xy[1] + t * (r[1] - xy[1])), CUT_COLOR, opacity))
+                continue
             elif e["type"] == "screen":
                 # The screen as a short bar across the cutter's path at the screener (as in play
                 # diagrams), and the cutter's path off it unless a cut already draws one
@@ -311,6 +332,9 @@ class EventsDrawer:
             if e["kind"] in ("transition", "half court") and e["seconds"] is not None:
                 return f"{e['kind'].upper()}  Team {e['team']}  {e['seconds']:.1f} s to half court", team_color
             return f"Team {e['team']} gains the ball", team_color
+        if e["type"] == "pick":
+            then = f"  > {e['outcome'].upper()}" if e["outcome"] else ""
+            return f"{PICK_TEXT[e['kind']]}  {self._label(e['screener'])} for {self._label(e['handler'])}{then}", CUT_COLOR
         if e["type"] == "screen":
             kind = {"curl": "CURL", "flare": "FLARE", "UCLA": "UCLA CUT"}.get(e["kind"], "OFF SCREEN")
             got = "  > BALL" if e["got_ball"] is not None else ""
