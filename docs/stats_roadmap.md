@@ -167,6 +167,31 @@ With `model.pt`, c003's ball was detected confidently (≥ 0.3) in only 26% of f
 | Join unnumbered pieces across long gaps | Short gaps are done (section 6). Longer gaps need appearance features. |
 | The remaining 11 clips | Only if the scores above are worth it; about 7 h on CPU. |
 
+## 9. Travel detection and pose (not planned)
+
+**Status: idea, not planned.** Written down so the reasoning isn't lost. Only worth building if refereeing-style checks become a goal.
+
+**Why it's hard.** Calling a travel takes two things the pipeline doesn't have:
+1. **Dribbling or holding.** We know who has the ball, not whether it's bouncing.
+2. **Steps after the gather.** FIBA allows a zero step plus two steps; the NBA has its gather step; a pivot foot mustn't move. That means knowing when each foot lands. We track a box and a court point per player, not feet.
+
+Distance alone doesn't work: a legal Eurostep or long gather covers 3–4 m, and a slow shuffle travel under 1 m. And our 19 videos probably contain no travels, so there's nothing to measure against. That would need clips with whistled travels, and clean drives.
+
+**Pose on these clips (tested).** A stock pose model (`yolo11m-pose`, COCO keypoints, not fine-tuned) was run on 7 frames from NCAA c003, 2018 c003, USA–Russia c014 and video_1. Players are 135–175 px tall (median box height).
+
+| Test | Result |
+|---|---|
+| Both ankles confident (> 0.5) | 61 of 67 players (91%) on each player's box, cropped with 15% padding and enlarged to 384 px tall; 62 of 67 (93%) on the whole frame at 1280 px, matched to our boxes |
+| Ankles where the feet are | Yes for nearly every player, by eye, including three players in contact at a pick (NCAA c003 41.8 s). Misses: two overlapping players drawn as one skeleton, and feet behind the score graphic (guessed) |
+| Steps over a drive | VanVleet's drive off the pick, NCAA c003 41.0–43.5 s, cropped: each ankle's motion relative to the hips alternates left/right foot about every 0.3–0.5 s in the clear (42.4–43.4 s), which is what steps look like. But frame-to-frame jitter is 3–10 px, and while he passes the screener (42.1–42.3 s), both ankles jump 30–60 px in a frame (a left/right swap or a jump to the screener's legs) |
+
+So pose works on this footage for where players' feet and bodies are. Counting steps needs smoothing over time, a fix for left/right ankle swaps, and stays unreliable in contact, which is exactly where travels happen. Pose would also help other things: shooting form, jumps (rebounds, blocks), and a better foot point for court positions than the bottom of the box.
+
+**Suggested order, if ever built:**
+1. **Dribble detection** from the ball track: a dribble drops to the floor by the player's feet and comes back. Useful by itself (dribbles per possession, dribble drives), and the first half of a travel check.
+2. **Pose per player**: run on each tracked player's box (as tested), smoothed over time, with left/right swaps fixed. About one extra model pass per player per frame, so a GPU job for long clips.
+3. **Step counting after a gather**, then a "possible travel" flag (a held ball, no dribble, more than the allowed steps, or a pivot foot that moves) listed for review, never as a call.
+
 ## Order
 
 **Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
