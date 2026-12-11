@@ -82,7 +82,7 @@ A pick is a screen on the ball: a teammate next to the ball handler's path and t
 | The handler was guarded | An opponent within 3 m at the start | |
 | Where | Front court, 4.5–10 m from the rim | A ball screen is set away from the basket. The two candidates nearer the rim were post play (NCAA c005 12.3 s, 2018 c003 8.6 s) |
 
-**After the pick,** over 1.5 s, the screener **rolls** (ends at least 1.5 m nearer the rim), **pops** (at least 1.5 m farther) or neither. The **outcome** is the handler's next action within 2.5 s: a pass to the screener, a shot, another pass, or a turnover. It's a **switch** when the handler's nearest opponent afterwards is the one that stood nearest the screener before.
+**After the pick,** over 1.5 s, the screener **rolls** (ends at least 1.5 m nearer the rim), **pops** (at least 1.5 m farther) or neither. The **outcome** is the handler's next action within 2.5 s: a pass to the screener, a shot (timed from its release, not from when the result is known), another pass, or a turnover. It's a **switch** when the defenders swap 1.2 s after the pick: the handler's nearest opponent is the one that stood nearest the screener before, and the screener's nearest opponent is the handler's defender. One side alone, 0.6 s after, isn't enough: the defenders crowd the pick for a moment, then recover.
 
 **Types:**
 - **V-cut** and **L-cut:** above.
@@ -100,7 +100,7 @@ A pick is a screen on the ball: a teammate next to the ball handler's path and t
 - **Console:** a line among the events, e.g. `19.8- 21.0 s  basket cut by #7 Vitaly Fridzon (Team 2), 6.5 -> 2.7 m from the rim, got the ball at 21.3 s`. A give-and-go adds `give-and-go after a pass to #1 ...`, and `got it back` when the return pass came.
 - **Game view:** a magenta `CUT`, `BASKET CUT`, `BACKDOOR`, `FLASH`, `V-CUT`, `L-CUT` or `GIVE & GO` tag over the cutter during the run, fading after it.
 - **Minimap:** a magenta arrow that grows with the run; for V-cuts and L-cuts, two arrows through the plant. A screen is a short magenta bar across the cutter's path at the screener, as in a play diagram.
-- **Picks:** `PICK & ROLL`, `PICK & POP` or `PICK` over the screener; on the minimap, a bar across the handler's path and the screener's roll or pop. Console: `41.8 s  pick-and-roll: #20 ... screens for #23 ... (Team 1), +0.2 m from the defender, the defenders switched, then pass`.
+- **Picks:** `PICK & ROLL`, `PICK & POP` or `PICK` over the screener; on the minimap, a bar across the handler's path and the screener's roll or pop. Console: `41.8 s  pick-and-roll: #20 ... screens for #23 ... (Team 1), +0.2 m from the defender, then pass`; `the defenders switched` is added on a switch.
 - **Screens:** `SCREEN` over the screener and `CURL`, `FLARE`, `UCLA CUT` or `OFF SCREEN` (or the cut it set up) over the cutter. Console: `8.8 s  screen by #11 ... for #31 ... (Team 1): curl off it, +4.1 m from the defender`. Panel: `SCREEN  #11 for #31  CURL`.
 - **Panel:** the latest event line, e.g. `BASKET CUT  #7 > BALL`.
 - **Stats CSV:** `cuts` (all types), `cuts_got_ball`, `flash_cuts`, `v_cuts`, `l_cuts`, `give_and_goes`, and for screens `screens_set` (screener), `screens_used` (cutter), `curls`, `flares` and `ucla_cuts`, and for picks `picks_set` (screener), `picks_used` (handler), `pick_rolls` and `pick_pops` (screener) per player (summed over live shots with `--shots`).
@@ -152,7 +152,11 @@ The three wrong ones are gone: a screener seen for one frame (NCAA c007 4.3 s), 
 | Plausible | 2018 c002 3.2 s (a screen at the top, the screener rolls), c005 26.9 s |
 | Unclear | NCAA c001 21.6 s (the screener keeps moving), USA–Russia c014 32.2 s (the handler doesn't use the screen) |
 
-The separation is mostly near zero or negative on picks: the handler's defender usually fights over or under the screen and stays close. Switches aren't checked by eye.
+The separation is mostly near zero or negative on picks: the handler's defender usually fights over or under the screen and stays close.
+
+**video_4** (with `--shots`) has one pick, at 25.5 s: #35 hands off to #21 and screens #21's defender, and #21 pulls up for a jumper. It's real, its outcome is the shot, and #35's defender switches onto #21.
+
+**Switches** were checked on sheets of both defenders, from 0.6 s before the pick to 1.8 s after. A first rule (only the handler's side, 0.6 s after) called 3 SportsMOT picks switches: NCAA c003 41.8 s and 2018 c003 21.3 s were wrong (the defenders recover to their own men), and NCAA c008 28.9 s was unclear. With the swap rule, no SportsMOT pick is a switch, and the video_4 one still is. The no-switch picks checked (NCAA c005 4.2 s, c008 32.2 s, 2018 c003 44.8 s) look right.
 
 ## Limits
 

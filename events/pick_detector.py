@@ -15,8 +15,11 @@ A pick at frame t (the handler's closest pass by the screener), in a live, settl
    most near_m from them at t.
 4. The handler was guarded: an opponent within guard_m at the start of the window. The separation
    is that defender's distance from the handler at the end of the window minus at the start (None
-   if not seen). It's a switch when, at the end, the handler's nearest opponent is the one that
-   stood nearest the screener at the start.
+   if not seen). It's a switch when the two defenders swap: 2 windows after the pick, the
+   handler's nearest opponent is the one that stood nearest the screener at the start, and the
+   screener's nearest is the handler's defender. Checking only the handler's side, 1 window after,
+   called switches that weren't (NCAA c003 41.8 s, 2018 c003 21.3 s): defenders crowd the pick
+   for a moment, then recover.
 5. The pick is in the front court, min_rim_m to max_rim_m from the rim: a ball screen is set away
    from the basket. The two candidates nearer the rim were post play (NCAA c005 12.3 s, 2018 c003
    8.6 s).
@@ -26,7 +29,7 @@ After the pick, over after_s, the screener:
 - "roll": ends at least roll_m nearer the rim
 - "pop": ends at least roll_m farther from it (out to the perimeter)
 - "none": neither (a screen and stay, or the screener slipped out of sight)
-The outcome, within outcome_s after the pick: "pass to screener", "shot" (by the handler),
+The outcome, within outcome_s after the pick: "pass to screener", "shot" (by the handler, from its release),
 "pass" (to someone else), "turnover", or None.
 """
 import math
@@ -123,9 +126,14 @@ class PickDetector:
                 sep = math.dist(d1, b) - math.dist(opp[d], a) if d1 is not None else None
                 # A switch: the screener's defender ends up on the handler
                 sd = min((o for o in opp if o != d), key=lambda o: math.dist(opp[o], pos(t - w, s) or xy), default=None)
-                late = {o: pos(t + w, o) for o in opp}
+                # ...and the handler's defender on the screener: both swap, 2 windows after the pick
+                k = min(n - 1, t + 2 * w)
+                late = {o: pos(k, o) for o in opp}
                 late = {o: p for o, p in late.items() if p is not None}
-                switch = bool(late) and sd is not None and min(late, key=lambda o: math.dist(late[o], b)) == sd
+                hk, sk = pos(k, h), pos(k, s)
+                switch = (sd is not None and hk is not None and sk is not None and sd in late and d in late
+                          and min(late, key=lambda o: math.dist(late[o], hk)) == sd
+                          and min(late, key=lambda o: math.dist(late[o], sk)) == d)
                 found.append({"t": t, "s": s, "h": h, "d": d, "gap": gap, "sep": sep, "switch": switch,
                               "team": team, "rim": rim, "a": a, "b": b, "xy": xy})
         kept = []
@@ -149,8 +157,10 @@ class PickDetector:
                 kind = "pop"
         outcome, at = None, None
         for e in events:
-            if e["type"] == "shot" and e.get("shooter") == h and t <= e["frame"] <= t + self.outcome:
-                outcome, at = "shot", e["frame"]
+            # A shot counts from its release: its frame is when the result is known, often 1-2 s later
+            shot_at = e.get("release", e["frame"]) if e["type"] == "shot" else None
+            if e["type"] == "shot" and e.get("shooter") == h and shot_at is not None and t <= shot_at <= t + self.outcome:
+                outcome, at = "shot", shot_at
                 break
             if e["type"] in ("pass", "turnover") and e["from"] == h and t <= e["release"] <= t + self.outcome:
                 outcome = "turnover" if e["type"] == "turnover" else ("pass to screener" if e["to"] == s else "pass")
