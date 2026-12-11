@@ -247,6 +247,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     events = sorted(events + possession_events, key=event_frame)
     # Off-ball cuts: a player without the ball running hard at the basket in a settled possession
     # (events/cut_detector.py, docs/cuts.md)
+    # Off-ball screens come in the same list (events/screen_detector.py)
     cuts = CutDetector(fps).detect(speed_and_distance, player_positions, holders, player_teams, team_possession,
                                    attacking_sides(events, holders, player_teams, player_positions), events, dead,
                                    sharp=sharp_paths)
@@ -392,6 +393,12 @@ def print_events(events, labels, fps):
                        if e["got_ball"] is not None else "")
             print(f"  {e['release'] / fps:5.1f}-{e['frame'] / fps:5.1f} s  {kind} by {name(e['player'])} (Team {e['team']}), "
                   f"{e['from_rim']:.1f} -> {e['to_rim']:.1f} m from the rim{give}{outcome}")
+        elif e["type"] == "screen":
+            kind = {"curl": "curl", "flare": "flare", "UCLA": "UCLA cut", "straight": "cut"}[e["kind"]]
+            sep = f", {e['separation']:+.1f} m from the defender" if e["separation"] is not None else ""
+            got = f", got the ball at {e['got_ball'] / fps:.1f} s" if e["got_ball"] is not None else ""
+            print(f"  {e['frame'] / fps:5.1f} s        screen by {name(e['screener'])} for {name(e['cutter'])} (Team {e['team']}): "
+                  f"{kind} off it{sep}{got}")
         elif e["type"] == "rebound":
             print(f"  {e['frame'] / fps:5.1f} s        {'offensive' if e['offensive'] else 'defensive'} rebound by {name(e['player'])} (Team {e['team']})")
         else:

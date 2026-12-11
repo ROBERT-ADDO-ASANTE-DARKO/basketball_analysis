@@ -16,7 +16,7 @@ _PLAYER_SUMS = ("seconds", "distance", "distance_with_ball", "distance_without_b
                 "sprints", "ball_seconds", "touches", "passes", "passes_received", "pass_distance", "turnovers",
                 "steals", "shots", "makes", "points", "threes", "threes_made", "offensive_rebounds",
                 "defensive_rebounds", "assists", "cuts", "cuts_got_ball", "flash_cuts",
-                "v_cuts", "l_cuts", "give_and_goes")
+                "v_cuts", "l_cuts", "give_and_goes", "screens_set", "screens_used", "curls", "flares", "ucla_cuts")
 _TEAM_EXTRA_SUMS = ("player_seconds", "possessions_transition", "possessions_half_court",
                     "possessions_front_court", "possessions_unknown",
                     "spacing_seconds_offense", "spacing_seconds_defense")
@@ -85,10 +85,10 @@ def combine_runs(runs):
         offset = run["start_frame"]
         for e in run["events"]:
             e = dict(e)
-            for k in ("frame", "start", "release", "catch", "got_ball", "corner"):
+            for k in ("frame", "start", "release", "catch", "got_ball", "corner", "end"):
                 if isinstance(e.get(k), (int, np.integer)):
                     e[k] = int(e[k]) + offset
-            for k in ("shooter", "assist", "from", "to", "player", "defender", "give_and_go"):
+            for k in ("shooter", "assist", "from", "to", "player", "defender", "give_and_go", "screener", "cutter", "screen"):
                 if e.get(k) is not None:
                     e[k] = ident.get(e[k], f"P{e[k]}@{round(run['start_s'], 2):g}s")
             events.append(e)
@@ -99,7 +99,7 @@ def combine_runs(runs):
         teams_by_number.setdefault(number, set()).add(team)
     labels = {key: f"#{key[1]}" if len(teams_by_number[key[1]]) == 1 else f"#{key[1]} T{key[0]}" for key in by_player}
     for e in events:
-        for k in ("shooter", "assist", "from", "to", "player", "defender", "give_and_go"):
+        for k in ("shooter", "assist", "from", "to", "player", "defender", "give_and_go", "screener", "cutter", "screen"):
             if isinstance(e.get(k), tuple):
                 e[k] = labels.get(e[k], f"#{e[k][1]}")
     player_stats = {}

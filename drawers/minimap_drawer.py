@@ -116,12 +116,16 @@ class MinimapDrawer:
         (w, h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.3, 1)
         cv2.putText(panel, label, (center[0] - w // 2, center[1] + h // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.3, (0, 0, 0), 1, cv2.LINE_AA)
 
-    def _draw_pass(self, panel, p, q, color, opacity):
-        """An arrow from court position p to q, blended in with the given opacity."""
+    def _draw_pass(self, panel, p, q, color, opacity, arrow=True):
+        """An arrow (or a plain line) from court position p to q, blended in with the given opacity."""
         overlay = panel.copy()
         a, b = self._to_px(p), self._to_px(q)
-        cv2.arrowedLine(overlay, a, b, (0, 0, 0), 4, cv2.LINE_AA, tipLength=0.25)
-        cv2.arrowedLine(overlay, a, b, color, 2, cv2.LINE_AA, tipLength=0.25)
+        if arrow:
+            cv2.arrowedLine(overlay, a, b, (0, 0, 0), 4, cv2.LINE_AA, tipLength=0.25)
+            cv2.arrowedLine(overlay, a, b, color, 2, cv2.LINE_AA, tipLength=0.25)
+        else:
+            cv2.line(overlay, a, b, (0, 0, 0), 5, cv2.LINE_AA)
+            cv2.line(overlay, a, b, color, 3, cv2.LINE_AA)
         return cv2.addWeighted(overlay, opacity, panel, 1 - opacity, 0)
 
     def draw(self, video_frames, player_positions, player_assignment, referee_positions, labels=None, pass_lines=None,
@@ -130,7 +134,8 @@ class MinimapDrawer:
         player_positions / referee_positions: from positions_by_frame().
         labels: {player ID: text in the dot}, e.g. the jersey number, or "" for none. Without
         labels, dots show the player ID.
-        pass_lines: per frame [(from xy, to xy, BGR, opacity)] (EventsDrawer.minimap_lines), drawn under the dots.
+        pass_lines: per frame [(from xy, to xy, BGR, opacity[, arrow])] (EventsDrawer.minimap_lines), drawn under
+                    the dots; arrow False draws a plain line (a screen).
         shot_marks: per frame [(xy, BGR, made)] (EventsDrawer.shot_marks): the shots so far, a live shot chart.
         hulls: per frame {team: [(x, y), ...]} (stats.team_metrics.spacing_by_frame): each team's covered
                area, drawn as a translucent polygon in its colour under everything else.
@@ -138,9 +143,9 @@ class MinimapDrawer:
         for frame_num, frame in enumerate(video_frames):
             frame = frame.copy()
             panel = self.background.copy()
-            for p, q, color, opacity in (pass_lines[frame_num] if pass_lines is not None else []):
+            for p, q, color, opacity, *arrow in (pass_lines[frame_num] if pass_lines is not None else []):
                 if opacity > 0:
-                    panel = self._draw_pass(panel, p, q, color, opacity)
+                    panel = self._draw_pass(panel, p, q, color, opacity, *arrow)
 
             if hulls is not None and hulls[frame_num]:
                 overlay = panel.copy()

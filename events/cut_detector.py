@@ -42,6 +42,7 @@ cut before or within give_go_s after the catch: "give_and_go" is the teammate th
 import math
 
 from court_keypoints.court_template import COURT_LENGTH, FREE_THROW_X, LANE_HALF_WIDTH, MID_Y, RIM_X
+from events.screen_detector import ScreenDetector
 
 HALF = COURT_LENGTH / 2
 
@@ -85,12 +86,15 @@ class CutDetector:
         sides:           {team: +1 attacking the basket at x = COURT_LENGTH, -1 at x = 0, or None}
         events:          shots, rebounds, passes, turnovers and possession events
         sharp:           like estimates, but smoothed over a shorter window, for V-cuts and L-cuts
-                         (the 1 s smoothing rounds off their corners); None skips them
+                         (the 1 s smoothing rounds off their corners) and off-ball screens; None
+                         skips them
 
         Returns cut events {"type": "cut", "kind", "player", "team", "release" (first frame),
         "frame" (last frame), "from_xy", "to_xy", "from_rim", "to_rim", "peak_speed", "defender",
         "got_ball" (catch frame or None), "shot" (frame or None), "give_and_go" (player ID or None),
-        "returned"}, in order. V-cuts and L-cuts also have "corner_xy" and "corner" (frame).
+        "returned", "screen" (the screener, if a screen set it up)}, in order. V-cuts and L-cuts also
+        have "corner_xy" and "corner" (frame). With sharp, off-ball screen events
+        (ScreenDetector.detect) come in the same list.
         """
         n = len(holders)
         live = self._live_frames(n, holders, team_possession, sides, events, dead)
@@ -120,7 +124,12 @@ class CutDetector:
                     cuts.append(turn)
         cuts.sort(key=lambda c: c["release"])
         self._outcomes(cuts, events)
-        return cuts
+        if sharp is None:
+            return cuts
+        # Off-ball screens (events/screen_detector.py), with any cut they set up
+        screens = ScreenDetector(self.fps).detect(estimates, sharp, positions, holders, player_teams, sides, live, events)
+        ScreenDetector.link(screens, cuts)
+        return sorted(cuts + screens, key=lambda c: c["release"])
 
     def _live_frames(self, n, holders, team_possession, sides, events, dead):
         """Per frame, the team on offence in a live, settled possession, or None."""
@@ -182,7 +191,7 @@ class CutDetector:
         return {"type": "cut", "kind": kind, "player": pid, "team": team, "release": a, "frame": b - 1,
                 "from_xy": p, "to_xy": q, "from_rim": d0, "to_rim": d1,
                 "peak_speed": max(estimates[k][pid]["speed"] for k in range(a, b)),
-                "defender": None, "got_ball": None, "shot": None, "give_and_go": None, "returned": False}
+                "defender": None, "got_ball": None, "shot": None, "give_and_go": None, "returned": False, "screen": None}
 
     def _ball(self, positions, holders, f):
         """Where the ball is at frame f: its holder's position then, or the last holder's before."""
@@ -285,7 +294,7 @@ class CutDetector:
             turns.append({"type": "cut", "kind": kind, "player": pid, "team": team, "release": t - L, "frame": t + L,
                           "corner": t, "from_xy": p, "corner_xy": c, "to_xy": q, "from_rim": math.dist(p, rim),
                           "to_rim": math.dist(q, rim), "peak_speed": peak, "defender": None, "got_ball": None,
-                          "shot": None, "give_and_go": None, "returned": False})
+                          "shot": None, "give_and_go": None, "returned": False, "screen": None})
         return turns
 
     def _classify(self, cut, positions, holders, player_teams, side):

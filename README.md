@@ -13,7 +13,7 @@ For each input video, in `output_videos/`:
 | File | Contents |
 |---|---|
 | `<clip>_output.avi` | The video with overlays: players labelled by jersey number (or `P7` when unread) with speed and distance covered, referees, the ball and its holder, passes and shots as arcs, off-ball cuts, a line from the ball handler to the nearest defender, a minimap, a possession bar and a live stats panel |
-| `<clip>_output_stats.csv` | One row per player: time on screen, distance (with and without the ball), sprints, top speed, time by speed and court zone, touches, passes, turnovers, steals, shots, makes, points, threes, rebounds, assists, off-ball cuts (flash cuts and give-and-goes counted too), and pressure while on the ball |
+| `<clip>_output_stats.csv` | One row per player: time on screen, distance (with and without the ball), sprints, top speed, time by speed and court zone, touches, passes, turnovers, steals, shots, makes, points, threes, rebounds, assists, off-ball cuts (flash cuts and give-and-goes counted too), off-ball screens set and used, and pressure while on the ball |
 | `<clip>_output_shot_chart.png` | Every shot at the shooter's position, made or missed, by team |
 | `<clip>_output_heatmaps.png` | Where each team's players spent their time |
 
@@ -26,7 +26,7 @@ The console also prints the players found, every stretch of possession, every ev
 3. **Teams.** Jersey colours are clustered into the two teams ([team_assignment.md](docs/team_assignment.md)).
 4. **Player identity.** Jersey numbers are detected by a YOLO model and read by [PARSeq](https://github.com/baudm/parseq), used zero-shot with digits only. A track is split where it jumps to another player. Pieces showing the same team and number are joined, and so are pieces that continue each other on the court within a short gap ([player_identity.md](docs/player_identity.md)).
 5. **Ball and possession.** The ball's path is chosen among several candidates per frame, ignoring objects that stay still on the court, such as a bottle by the baseline. The holder is the player whose hands are nearest the ball ([ball_possession.md](docs/ball_possession.md)).
-6. **Events.** Passes and turnovers come from the order of ball holders. Shots, makes and rebounds come from the ball near the hoop, and makes are confirmed against the broadcast's score graphic when there is one ([events.md](docs/events.md), [score_graphic.md](docs/score_graphic.md)). Off-ball cuts are runs at the basket, or flashes to the high post, by a player without the ball, including give-and-goes, V-cuts and L-cuts ([cuts.md](docs/cuts.md)).
+6. **Events.** Passes and turnovers come from the order of ball holders. Shots, makes and rebounds come from the ball near the hoop, and makes are confirmed against the broadcast's score graphic when there is one ([events.md](docs/events.md), [score_graphic.md](docs/score_graphic.md)). Off-ball cuts are runs at the basket, or flashes to the high post, by a player without the ball, including give-and-goes, V-cuts and L-cuts, and off-ball screens with the curls, flares and UCLA cuts off them ([cuts.md](docs/cuts.md)).
 7. **Speed, distance and team metrics.** These come from smoothed court positions ([speed_and_distance.md](docs/speed_and_distance.md), [team_metrics.md](docs/team_metrics.md)).
 8. **Edited broadcasts.** Scene cuts are detected, and replays, close-ups and graphics are skipped. Each live shot is analysed on its own, and players are combined across shots by team and number ([scene_cuts.md](docs/scene_cuts.md)).
 

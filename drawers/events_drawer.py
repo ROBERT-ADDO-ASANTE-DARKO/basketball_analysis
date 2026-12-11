@@ -3,12 +3,16 @@ Overlays for passes, turnovers, shots and rebounds (events.PassDetector, events.
 - in the game view: a curved arrow from passer to receiver that draws itself while the ball is
   in the air and fades after the catch; a "STEAL" burst around the player who took the ball; a
   shot arc from the shooter to the hoop, with "+2" / "+3" bursting from the rim on a make; a
-  "REBOUND" tag on the rebounder; a "CUT" tag on an off-ball cutter while they cut ("BASKET CUT", "BACKDOOR", "FLASH", "V-CUT", "L-CUT", "GIVE & GO") (events.CutDetector)
+  "REBOUND" tag on the rebounder; a "CUT" tag on an off-ball cutter while they cut ("BASKET CUT",
+  "BACKDOOR", "FLASH", "V-CUT", "L-CUT", "GIVE & GO") (events.CutDetector); "SCREEN" on an off-ball
+  screener with "CURL", "FLARE", "UCLA CUT" or "OFF SCREEN" on the cutter (events.ScreenDetector)
 - on the minimap: passes as arrows between the players' court positions, shots as arrows to the
-  basket, cuts as arrows that grow with the cutter's run
+  basket, cuts as arrows that grow with the cutter's run, screens as a bar across the cutter's path
 - under the possession bar: each team's passes, turnovers, field goals and rebounds so far, and
   the latest event
 """
+import math
+
 import cv2
 import numpy as np
 
@@ -88,7 +92,8 @@ class EventsDrawer:
         for frame_num, frame in enumerate(video_frames):
             players = player_tracks[frame_num]
             for e in events:
-                if frame_num < self._start(e) or self._age(e, frame_num) > self.hold_s + self.fade_s:
+                done = (frame_num - e["end"]) / self.fps if e["type"] == "screen" else self._age(e, frame_num)
+                if frame_num < self._start(e) or done > self.hold_s + self.fade_s:
                     continue
                 if e["type"] == "pass":
                     frame = self._draw_pass_arc(frame, e, frame_num, players)
@@ -100,19 +105,36 @@ class EventsDrawer:
                     frame = self._draw_burst(frame, e["player"], frame_num, players, e,
                                              "OFF REBOUND" if e["offensive"] else "REBOUND",
                                              self.team_colors.get(e["team"], (255, 255, 255)))
-                elif e["type"] == "cut":
+                elif e["type"] == "cut" and e.get("screen") is None:
                     frame = self._draw_cut(frame, e, frame_num, players)
+                elif e["type"] == "screen":
+                    frame = self._draw_tag(frame, e, e["screener"], "SCREEN", frame_num, players)
+                    frame = self._draw_tag(frame, e, e["cutter"], self._screen_text(e), frame_num, players)
             yield frame
+
+    @staticmethod
+    def _screen_text(e):
+        """The cutter's tag off a screen: the screen's kind, or the cut it set up."""
+        cut = {"basket": "BASKET CUT", "backdoor": "BACKDOOR", "flash": "FLASH", "V": "V-CUT", "L": "L-CUT"}
+        if e["kind"] in ("curl", "flare", "UCLA"):
+            return {"curl": "CURL", "flare": "FLARE", "UCLA": "UCLA CUT"}[e["kind"]]
+        return cut.get(e.get("cut"), "OFF SCREEN")
 
     def _draw_cut(self, frame, e, frame_num, players):
         """A "CUT" tag over the cutter, at full strength during the run, then fading."""
-        if e["player"] not in players:
-            return frame
-        x1, y1, x2, y2 = players[e["player"]]["bbox"]
-        age = self._age(e, frame_num)
-        alpha = 1.0 if age < 0 else _fade(age, self.hold_s, self.fade_s)
         text = "GIVE & GO" if e.get("give_and_go") is not None else \
             {"basket": "BASKET CUT", "backdoor": "BACKDOOR", "flash": "FLASH", "V": "V-CUT", "L": "L-CUT"}.get(e["kind"], "CUT")
+        return self._draw_tag(frame, e, e["player"], text, frame_num, players)
+
+    def _draw_tag(self, frame, e, pid, text, frame_num, players):
+        """A magenta tag over a player, at full strength until the event's frame, then fading."""
+        if pid not in players:
+            return frame
+        x1, y1, x2, y2 = players[pid]["bbox"]
+        age = self._age(e, frame_num)
+        if e["type"] == "screen":
+            age = (frame_num - e["end"]) / self.fps          # held through the cutter's path off the screen
+        alpha = 1.0 if age < 0 else _fade(age, self.hold_s, self.fade_s)
         # Over the head, or on the chest when the head is under the minimap and panels (drawn on top later)
         x, y = (x1 + x2) / 2, y1 - 12
         left = (frame.shape[1] - self.width) / 2
@@ -228,6 +250,23 @@ class EventsDrawer:
                 if p is None and 0 <= e["release"] < num_frames:
                     p = positions[e["release"]].get(e["shooter"])
                 q = None if p is None else ((RIM_X, MID_Y) if p[0] < COURT_LENGTH / 2 else (COURT_LENGTH - RIM_X, MID_Y))
+            elif e["type"] == "screen":
+                # The screen as a short bar across the cutter's path at the screener (as in play
+                # diagrams), and the cutter's path off it unless a cut already draws one
+                xy, a, q = e["xy"], e["from_xy"], e["to_xy"]
+                dx, dy = q[0] - a[0], q[1] - a[1]
+                norm = max(math.hypot(dx, dy), 1e-6)
+                half = (-dy / norm * 0.8, dx / norm * 0.8)
+                bar = ((xy[0] - half[0], xy[1] - half[1]), (xy[0] + half[0], xy[1] + half[1]))
+                start, end = e["release"], e["end"]
+                last = min(num_frames, end + int((self.hold_s + self.fade_s) * self.fps) + 1)
+                for f in range(start, last):
+                    opacity = 1.0 if f <= end else _fade((f - end) / self.fps, self.hold_s, self.fade_s)
+                    lines[f].append((bar[0], bar[1], CUT_COLOR, opacity, False))
+                    if e.get("cut") is None:
+                        t = min(1.0, (f - start + 1) / max(1, end - start + 1))
+                        lines[f].append((a, (a[0] + t * dx, a[1] + t * dy), CUT_COLOR, opacity))
+                continue
             elif e["type"] == "cut":
                 # Grows with the run (through the plant, for V-cuts and L-cuts), then holds and fades
                 start, end = e["release"], e["frame"]
@@ -272,6 +311,10 @@ class EventsDrawer:
             if e["kind"] in ("transition", "half court") and e["seconds"] is not None:
                 return f"{e['kind'].upper()}  Team {e['team']}  {e['seconds']:.1f} s to half court", team_color
             return f"Team {e['team']} gains the ball", team_color
+        if e["type"] == "screen":
+            kind = {"curl": "CURL", "flare": "FLARE", "UCLA": "UCLA CUT"}.get(e["kind"], "OFF SCREEN")
+            got = "  > BALL" if e["got_ball"] is not None else ""
+            return f"SCREEN  {self._label(e['screener'])} for {self._label(e['cutter'])}  {kind}{got}", CUT_COLOR
         if e["type"] == "cut":
             kind = "GIVE & GO" if e.get("give_and_go") is not None else \
                 {"basket": "BASKET CUT", "backdoor": "BACKDOOR CUT", "flash": "FLASH CUT", "V": "V-CUT",

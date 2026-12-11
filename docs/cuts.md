@@ -1,4 +1,4 @@
-# Off-ball cuts
+# Off-ball cuts and screens
 
 An off-ball cut is a player without the ball running hard at the basket, or flashing to the high post toward the ball, while their team has it. The code is in `events/cut_detector.py`. Everything comes from smoothed court positions and speeds ([speed_and_distance.md](speed_and_distance.md)), the cleaned ball holders and team possession ([events.md](events.md)), and which basket each team attacks ([team_metrics.md](team_metrics.md#transition-vs-half-court)).
 
@@ -47,12 +47,35 @@ At each frame (the plant), the leg in is the path over the 0.8 s before and the 
 - **V-cut:** a turn of 90° or more. The leg in goes toward the rim, the leg out away from it and toward the ball, but not within 2.5 m of it (a screen on the ball). It ends outside the lane, at least 5 m from the rim. At 100°, NCAA c003 7.6 s (below) was missed: its turn is about 100° and rounded; 80° found nothing more.
 - **L-cut:** up the lane line away from the baseline (more along the court than across it), a plant at the elbow (in the high post, as for flash cuts), then out across the court, away from the middle, to the ball's side; a turn of 60–120°. A flash cut by the same player during an L-cut is dropped: it was the L's first leg.
 
+## Off-ball screens
+
+A screen is a teammate standing still off the ball and a cutter running close past them, with the cutter's defender behind. The code is in `events/screen_detector.py`; screens come in the same event list as cuts. At the frame where the cutter passes closest by the screener, in a live, settled possession:
+
+| Condition | Value | Why |
+|---|---|---|
+| Neither has the ball | Over 0.6 s either side | Off the ball (a screen on the ball is a pick-and-roll, not detected yet) |
+| The screener is set | At most 1.5 m/s, and seen in at least 75% of the window | At 1.2 m/s, a real screen in 2018 c004 (9.9 s) was missed: the screener's box was cut off at the bottom of the frame and its foot point jittered. A box seen for a frame or two (NCAA c007 4.3 s) is no screener |
+| The cutter is moving | At least 2 m/s, covering at least 1.5 m over the window | |
+| The cutter goes past the screener | From one side of them to the other along the cutter's path, at most 1.5 m from them | Brushing by, not running up and back |
+| The cutter was guarded | An opponent within 2.5 m at the start of the window | |
+| Near the basket | Front court, at most 8.5 m from the rim | Not a crossing in transition (2018 c001 3.2 s, 9.8 m out) |
+
+Each screener and cutter pair gives one screen per 2 s (the closest pass). When two players screen each other within 2 s (they crossed), the one that freed its cutter more is kept. The **separation** is how much farther the cutter's defender is from them 0.6 s after the screen than 0.6 s before it.
+
+**After the screen,** over 1 s, the cutter:
+- **Curl:** turns at least 60° around the screener and ends at least 1 m nearer the rim.
+- **UCLA cut:** passed the ball within 2.5 s before, the screener stands in the high post, and the cutter ends at least 1 m nearer the rim.
+- **Flare:** ends farther from the ball and no nearer the rim.
+- **Straight:** anything else: coming off the screen to the ball or the perimeter.
+
+A cut by the cutter that overlaps the screen is marked as set up by it, and the screen notes the cut. They're one play, drawn once.
+
 **Types:**
 - **V-cut** and **L-cut:** above.
 - **Flash cut:** the flash cut above.
 - **Basket cut:** ends in the lane.
 - **Backdoor cut:** at the start, the cutter's nearest defender stands in the passing lane: between the cutter and the ball, within 1 m of the line between them. The cutter runs away from the ball and ends nearer the baseline than that defender, so behind them. A first version only asked that the defender be nearer the ball than the cutter. That's ordinary help-side positioning, and it labelled 6 of 16 cuts backdoor.
-- **Cut:** any other toward the rim (e.g. to the short corner). Curls, flares and UCLA cuts depend on screens, which aren't detected.
+- **Cut:** any other toward the rim (e.g. to the short corner). Curls, flares and UCLA cuts are off screens (above).
 
 **Give-and-go:** a cut toward the rim (not a flash) right after the cutter passed the ball: the pass is released before the cut starts, and the cut starts no later than 2 s after the catch. The event names the teammate they passed to, and says whether that teammate passed it back during the cut.
 
@@ -62,9 +85,10 @@ At each frame (the plant), the leg in is the path over the 0.8 s before and the 
 
 - **Console:** a line among the events, e.g. `19.8- 21.0 s  basket cut by #7 Vitaly Fridzon (Team 2), 6.5 -> 2.7 m from the rim, got the ball at 21.3 s`. A give-and-go adds `give-and-go after a pass to #1 ...`, and `got it back` when the return pass came.
 - **Game view:** a magenta `CUT`, `BASKET CUT`, `BACKDOOR`, `FLASH`, `V-CUT`, `L-CUT` or `GIVE & GO` tag over the cutter during the run, fading after it.
-- **Minimap:** a magenta arrow that grows with the run; for V-cuts and L-cuts, two arrows through the plant.
+- **Minimap:** a magenta arrow that grows with the run; for V-cuts and L-cuts, two arrows through the plant. A screen is a short magenta bar across the cutter's path at the screener, as in a play diagram.
+- **Screens:** `SCREEN` over the screener and `CURL`, `FLARE`, `UCLA CUT` or `OFF SCREEN` (or the cut it set up) over the cutter. Console: `8.8 s  screen by #11 ... for #31 ... (Team 1): curl off it, +4.1 m from the defender`. Panel: `SCREEN  #11 for #31  CURL`.
 - **Panel:** the latest event line, e.g. `BASKET CUT  #7 > BALL`.
-- **Stats CSV:** `cuts` (all types), `cuts_got_ball`, `flash_cuts`, `v_cuts`, `l_cuts` and `give_and_goes` per player (summed over live shots with `--shots`).
+- **Stats CSV:** `cuts` (all types), `cuts_got_ball`, `flash_cuts`, `v_cuts`, `l_cuts`, `give_and_goes`, and for screens `screens_set` (screener), `screens_used` (cutter), `curls`, `flares` and `ucla_cuts` per player (summed over live shots with `--shots`).
 
 ## Checked on the clips
 
@@ -95,6 +119,16 @@ None of the give-and-goes got the ball back. Looser flash limits (the high post 
 | Look like V-cuts | NCAA c003 7.6 s (#2, in to the defender, then out to the wing, and got the ball at 10.0 s), c007 17.5 s (down to the corner, back up to the wing), USA–Russia c014 9.6 s (a small V from the block) and 25.2 s (down the sideline, back up to the wing) |
 | Unclear | 2018 Women's World Cup c002 3.8 s: a short step in from the top, then back out. It may be a player stepping up to screen; it ends 3.7 m from the ball |
 
+**Off-ball screens** were checked on contact sheets with the screener, the cutter and the defender boxed, from 1 s before to 1.2 s after. A first, looser search found 15 candidates: 5 looked real, 3 plausible, 4 unclear and 3 wrong. The rule above keeps 11:
+
+| Result | Screens |
+|---|---|
+| Look real | NCAA c003 8.4 s (#2 runs his defender into a teammate and pops to the wing, the V-cut above, and gets the ball), c003 20.2 s (#1 off #44 toward the corner), c008 23.7 s (UCLA: Harrison passes to the wing and cuts off #15 at the high post), 2018 c004 9.9 s (a baseline screen sends the cutter to the corner), c005 3.5 s (the cutter comes off a teammate to the wing, her defender left behind) |
+| Plausible | NCAA c001 5.4 s (#32 off a teammate to the right wing), 6.6 s (0.4 m of separation), 8.8 s (Baker curls around #11 to the block: his basket cut above), USA–Russia c014 7.2 s (a crowded post) |
+| Unclear | NCAA c001 8.0 s (identities swap in a crowd; a first screen for Baker before 8.8 s), c007 24.7 s (two players crossing) |
+
+The three wrong ones are gone: a screener seen for one frame (NCAA c007 4.3 s), a crossing near half court (2018 c001 3.2 s), and 2018 c003 17.4 s, where the "screener" wears the other team's jersey: a defender with the wrong team label. That kind of error can't be ruled out from positions.
+
 ## Limits
 
 - **Only what the camera sees.** The broadcast camera follows the ball, so weak-side cuts are often off screen.
@@ -102,4 +136,6 @@ None of the give-and-goes got the ball back. Looser flash limits (the high post 
 - **Smoothed speeds.** Speeds are smoothed over 1 s, so a sharp plant-and-go reads as a gentler run, and the start of a cut is a little early. V-cuts and L-cuts use a 0.5 s path for that reason.
 - **Turns near the edge of the view.** Court positions near the frame edge can sit outside the court (NCAA c007 17.5 s starts 0.9 m past the sideline), so a turn there is less exact.
 - **Flashes and screens.** A player running to the high post to set an off-ball screen looks like a flash cut. Only screens on the ball are ruled out (ending within 2.5 m of it).
+- **Screens need both teams right.** A defender labelled as the cutter's teammate looks like a screener. Screens in a crowd also suffer most from identity swaps.
+- **The screen's kind is from 1 s after.** A cutter who flares, then cuts to the rim, is a flare off the screen and a basket cut after it.
 - **Thresholds were set by eye** on these clips. With no ground truth, the counts are a guide, not a measurement.
