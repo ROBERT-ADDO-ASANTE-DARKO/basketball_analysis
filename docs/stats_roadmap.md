@@ -187,6 +187,15 @@ Distance alone doesn't work: a legal Eurostep or long gather covers 3–4 m, and
 
 So pose works on this footage for where players' feet and bodies are. Counting steps needs smoothing over time, a fix for left/right ankle swaps, and stays unreliable in contact, which is exactly where travels happen. Pose would also help other things: shooting form, jumps (rebounds, blocks), and a better foot point for court positions than the bottom of the box.
 
+**Pose for the ball holder and team colour (tested, not adopted).** Two more tests, on the documented holder failures (video_4 55–57 s, video_3 0.2–0.8 s and 1.8–2.8 s, NCAA c003 43.3–44.8 s):
+
+| Test | Result |
+|---|---|
+| Holder by nearest wrist vs the reach line | Same player in 57 of 73 frames. In each documented failure the reach line already picks the box with the ball; what's wrong is that box's team. Wrists show a ball in the hands clearly (0.02–0.12 box heights), but a dribble (0.06–0.68) overlaps a ball in the air or loose (0.18–0.62), so wrists can't decide the holder alone. A ball in the air once lined up with a wrist of a person in the background |
+| Team colour from the pose torso (shoulders to hips) vs the box's fixed patch | On the two wrong-team holders (video_4 at 56.1 s, c003 at 43.9 s), the fixed patch already reads the right jersey; the identity's one team for the whole track is what's wrong. Where the two disagree, the pose torso was right in 5 of 7 frames (an oversized or merged box) and matched the wrong person in the box in 2 |
+
+A check built on this (a holder whose box wears the other team's jersey for 0.3 s goes to a new, unnamed player of that team) was tried on all 19 videos and dropped. It missed both target cases (the wrong box holds the ball for only a few frames), 3 of its 10 corrections were wrong (a white jersey against the crowd read as navy in video_2; Sue Bird's red read as yellow in 2018 c001), and video_2's checked passes became a turnover. A right correction could add errors too: in video_4 at 67 s, a drive split between #22 and the new player became a pass and an assist. Worth another try only with both colour readings agreeing and the frames given back to the teammate who had the ball just before or after, not to a new player.
+
 **Suggested order, if ever built:**
 1. **Dribble detection** from the ball track: a dribble drops to the floor by the player's feet and comes back. Useful by itself (dribbles per possession, dribble drives), and the first half of a travel check.
 2. **Pose per player**: run on each tracked player's box (as tested), smoothed over time, with left/right swaps fixed. About one extra model pass per player per frame, so a GPU job for long clips.
