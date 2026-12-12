@@ -84,6 +84,7 @@ Read jersey numbers so each player keeps one identity across ID swaps and re-ent
 | Issue | Where | Idea |
 |---|---|---|
 | Unnumbered players stay split | **Partly done** ([player_identity.md](player_identity.md), step 5): pieces continuing each other within 1.5 s, close by on the court and in the team's jersey are joined. SportsMOT IDF1 0.658 → 0.681, IDs 33 → 26 for 10 players. Still open: players away for longer | Appearance features (re-identification) to join pieces many seconds apart |
+| A numbered piece runs on onto another player | NCAA c007: the piece that takes #22 over moves onto another player at 17.1 s without a reading, and keeps "#22" to 20.2 s ([player_identity.md](player_identity.md), step 4) | End a numbered piece where its box's jersey or court path jumps, as for the split at a number change |
 | Faint numbers lose a digit | video_2's white #11 is labelled "#1" | Prefer a two-digit reading seen even once when the one-digit reading is one of its digits and the piece is short of readings |
 | Team from torso colour without a readable number | video_1 track 5: a blurred dark-jersey player against the light floor reads as the light team | Mask out floor-coloured pixels before taking the jersey colour |
 | False makes and wrong-team shots in scrambles | **Done** where the broadcast has a score graphic ([score_graphic.md](score_graphic.md)): makes, points and the scoring team come from the score's rises, and video_4's totals now match it | Without a graphic: the ball's size and motion near the rim to tell in front of the rim from behind it |
@@ -117,7 +118,9 @@ The items below are kept for reference.
 
 ## 8. Testing on longer footage (SportsMOT)
 
-**Status: 4 of 15 clips run, one from each game.** Paused while we work on the existing clips.
+**Status: all 15 clips run** (the other 11 on 2026-12-06, 25–96 min each on CPU) and re-rendered with every change since. The first four, one from each game, were watched in full and fixed (below). The other 11 have had the problems found along the way fixed, not a full check of their events.
+
+Over all 15 clips, identities up to the identity step score IDF1 0.818, HOTA 0.677 and 1073 ID switches against the ground truth ([player_identity.md](player_identity.md)), after rosters, Australia's green-on-yellow numbers and the number detector fine-tuned on SportsMOT. The tables below are from the first four clips' first run.
 
 **Data.** SportsMOT's validation split (MCG-NJU, ICCV 2023, CC BY-NC 4.0) has 15 basketball clips of 20–49 s (8.4 min in all), at 720p and 25 fps. They come from 4 broadcast games and contain no shot changes. Every player is boxed and keeps one ground-truth ID for the whole clip.
 - `training/sportsmot_to_video.py` turns the clips into videos at `D:/sportsmot/videos/`, kept outside OneDrive because the 15 clips take 729 MB. It saves the ground truth to `training/datasets/sportsmot_gt/`.
@@ -162,10 +165,10 @@ With `model.pt`, c003's ball was detected confidently (≥ 0.3) in only 26% of f
 
 | Item | Notes |
 |---|---|
-| Check the events by eye | **Done** ([events.md](events.md#sportsmot-clips)). c003 and FIBA Asia had missed passes and false steals: a ball on a painted wall disc, a defender running alongside the dribbler, a rebound hold dropped, a dribbler hidden behind a teammate, a one-frame hold at the clip's start, and a box that moved from white #5 onto red #13. All fixed, and so is c003's offensive rebound at 25.3 s, which went to the player who got the pass out instead of the shooter. |
+| Check the events by eye | **First four clips done** ([events.md](events.md#sportsmot-clips)). **The other 11: pending.** Fixed as they came up: steals between a miss and its rebound, contact steals (NCAA c003 43.9 s, 2010 c012 20.3 s), a relabelled box read as a steal (NCAA c011), the NCAA clips' makes checked against the score graphic, and the c011 shooter. For the first four: c003 and FIBA Asia had missed passes and false steals: a ball on a painted wall disc, a defender running alongside the dribbler, a rebound hold dropped, a dribbler hidden behind a teammate, a one-frame hold at the clip's start, and a box that moved from white #5 onto red #13. All fixed, and so is c003's offensive rebound at 25.3 s, which went to the player who got the pass out instead of the shooter. |
 | Ball detector for other balls | **Done** ([ball_detector.md](ball_detector.md)): a one-class Ball detector at 1280 px, `--ball broadcast`, for NBA, FIBA and SportsMOT footage. On held-out NBA match-ups its AP50 is 0.94 (`model.pt` 0.58), FIBA 0.95 (0.27); on SportsMOT test frames the top box is the ball in 54 of 77 frames (30). Our own clips keep `model.pt` (`--ball own`, the default): the new detector takes red sleeves for the ball in video_4 and finds fewer balls in video_1/video_2. Next: frames from college women's games with sleeves |
 | Join unnumbered pieces across long gaps | Short gaps are done (section 6). Longer gaps need appearance features. |
-| The remaining 11 clips | Only if the scores above are worth it; about 7 h on CPU. |
+| The remaining 11 clips | **Done:** all run, with rosters for every game (`configs/rosters.json`). |
 
 ## 9. Travel detection and pose (not planned)
 
@@ -201,11 +204,25 @@ A check built on this (a holder whose box wears the other team's jersey for 0.3 
 2. **Pose per player**: run on each tracked player's box (as tested), smoothed over time, with left/right swaps fixed. About one extra model pass per player per frame, so a GPU job for long clips.
 3. **Step counting after a gather**, then a "possible travel" flag (a held ball, no dribble, more than the allowed steps, or a pivot foot that moves) listed for review, never as a call.
 
+## 10. Off-ball movement and screens
+
+**Status: done** ([cuts.md](cuts.md)), built on court paths, the ball holder and team possession. Each was checked by eye on contact sheets, with no ground truth.
+
+| Item | What's found |
+|---|---|
+| Cuts | Basket, backdoor and plain cuts toward the rim; flash cuts to the high post; V-cuts and L-cuts from sharp turns; give-and-goes |
+| Off-ball screens | The screener and cutter, and the cut off it: curl, flare, UCLA or straight |
+| Pick-and-roll | The screener's roll or pop, the handler's next action (a pass to the screener, a shot, another pass, a turnover), and switches |
+
+Each shows in the video, the minimap, the console and the stats CSV.
+
 ## Order
 
-**Done:** sections 1, 2, 3, 4 and 7, scene cuts, replays and the league option from section 5, and ball detection.
+**Done:** sections 1, 2, 3, 4, 7 and 10, scene cuts, replays and the league option from section 5, ball detection, and running all 15 SportsMOT clips (section 8).
 
-**Pending,** roughly in order of value. The current focus is the existing test clips; testing on more SportsMOT clips (section 8) comes later.
-1. Accuracy issues (section 6), of which the remaining ones need more footage or a retrained ball detector (see each row). Next: speed (section 5) or SportsMOT (section 8).
-2. Speed (section 5), when clips get longer.
-3. SportsMOT (section 8): the remaining 11 clips, if worth it. The four clips' events are checked.
+**Pending,** roughly in order of value:
+1. **Check the events of the 11 newer SportsMOT clips by eye** (section 8), a game at a time, starting with the 5 NCAA clips, which have the score graphic to check makes against.
+2. **Accuracy issues** (section 6). The numbered piece running on in NCAA c007 is the one known identity bug. The rest need more footage, appearance features (re-identification) or a retrained ball detector (see each row).
+3. **Speed** (section 5), when clips get longer.
+
+Section 9 (travel and pose) is not planned.
