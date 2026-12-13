@@ -107,6 +107,19 @@ def read_jersey_numbers(video_frames, player_tracks, number_boxes, reader, pad=0
     return readings if colour_boxes is None else (readings, collect(lambda f: colour_boxes[f]))
 
 
+def _largest_overlaps(players):
+    """{track: the largest IoU of its box with any other box} in one frame."""
+    ids = list(players)
+    boxes = np.array([players[t]["bbox"] for t in ids], dtype=float).reshape(-1, 4)
+    x1 = np.maximum(boxes[:, None, 0], boxes[None, :, 0]); y1 = np.maximum(boxes[:, None, 1], boxes[None, :, 1])
+    x2 = np.minimum(boxes[:, None, 2], boxes[None, :, 2]); y2 = np.minimum(boxes[:, None, 3], boxes[None, :, 3])
+    inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
+    area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+    iou = inter / np.maximum(area[:, None] + area[None, :] - inter, 1e-9)
+    np.fill_diagonal(iou, 0)
+    return {t: float(iou[i].max()) if len(ids) > 1 else 0.0 for i, t in enumerate(ids)}
+
+
 def _runs(labels):
     """[(label, start, end)] for runs of equal labels; end is exclusive."""
     runs = []
@@ -187,8 +200,12 @@ class PlayerIdentifier:
     def __init__(self, fps, min_conf=0.7, team_window_s=0.5, min_team_run_s=0.5, max_occlusion_s=1.0,
                  crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2,
                  join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5, handover_s=0.25,
-                 min_digit_run=10, min_teammate_reads=20, roster=None, gray_share=0.25):
+                 min_digit_run=10, min_teammate_reads=20, roster=None, gray_share=0.25, settle_purity=0.85, max_settle_s=1.5,
+                 settle_iou=0.46):
         self.fps = fps
+        self.settle_iou = settle_iou                  # ...and only where the box overlaps another this much
+        self.settle_purity = settle_purity            # a team change waits for the new colour to be this pure
+        self.max_settle = int(round(max_settle_s * fps))   # ...for at most this long
         # {team: {number: name}} (jersey_numbers.roster): a piece's number must be on its team's roster
         self.roster = {team: set(numbers) for team, numbers in (roster or {}).items()}
         self.join_gap = join_gap_s * fps              # longest gap between two pieces that are joined
@@ -217,7 +234,7 @@ class PlayerIdentifier:
 
     # --- 1. per-frame team of each track --------------------------------------------------------
 
-    def _track_teams(self, torso, crop, numbers=None):
+    def _track_teams(self, torso, crop, numbers=None, overlaps=None):
         """
         Team per frame for one track, changing only where the track really moves to another
         player. numbers[i] is the confident jersey number read in the track's i-th frame (or None).
@@ -392,7 +409,39 @@ class PlayerIdentifier:
             target[1], target[2] = min(target[1], runs[k][1]), max(target[2], runs[k][2])
             del runs[k]
             runs = relabel(runs)
+        if overlaps is not None:
+            runs = self._settle(runs, votes, overlaps)
         return [team for team, start, end in runs for _ in range(start, end)]
+
+    def _settle(self, runs, votes, overlaps):
+        """
+        Move each change of team to where the new team's colour holds. While two opponents overlap,
+        the box shows both jerseys and stays on its player: the tracker swaps when they separate. A
+        change that opens with a mixed stretch (the new team under min_team_purity of the votes),
+        right after a run that was clean in the old colour, is moved to where the new colour is
+        settle_purity pure for a whole max_occlusion (the old colour's cleanness is judged over
+        the 2 x max_occlusion before the change: the overlap starts tinting it already). Only
+        if, during the mixed stretch, the box overlaps another box by at least settle_iou: two
+        players stacked. On the 15 SportsMOT clips the moves this kept (0.47-0.50) were all
+        right by the ground truth, the ones it drops (0.11-0.45) all wrong: there the box had
+        already gone to the other player and the mix was its old player still in view. NCAA c011 at 13.1-14.3 s: Kentucky #1 pressed
+        against Wichita State #0 in the corner; his "1", read twice inside #0's box, cut it 1.2 s
+        early and handed #0's ball to Kentucky.
+        """
+        share = lambda team, a, b: (lambda c: c[team] / sum(c.values()) if c else None)(votes([team, a, b]))
+        for k in range(1, len(runs)):
+            before, after = runs[k - 1], runs[k]
+            start = after[1]
+            if (share(before[0], max(before[1], start - 2 * self.max_occlusion), start) or 0) < self.settle_purity:
+                continue
+            for x in range(start + 1, min(start + self.max_settle, after[2] - self.max_occlusion) + 1):
+                pure = share(after[0], x, x + self.max_occlusion)
+                if pure is not None and pure >= self.settle_purity:
+                    mixed = share(after[0], start, x)
+                    if mixed is not None and mixed < self.min_team_purity and max(overlaps[start:x]) >= self.settle_iou:
+                        before[2] = after[1] = x
+                    break
+        return runs
 
     # --- 2-3. split tracks into pieces, label them ----------------------------------------------
 
@@ -406,11 +455,13 @@ class PlayerIdentifier:
         for frame_num, players in enumerate(player_tracks):
             for tid in players:
                 frames_of[tid].append(frame_num)
+        overlaps = [_largest_overlaps(players) for players in player_tracks]
 
         spans = []                                    # (track, team, frames, confident readings)
         for tid, frames in frames_of.items():
             numbers = [readings[f][tid][0] if tid in readings[f] and readings[f][tid][1] >= self.min_conf else None for f in frames]
-            teams = self._track_teams([torso_teams[f].get(tid) for f in frames], [crop_teams[f].get(tid) for f in frames], numbers)
+            teams = self._track_teams([torso_teams[f].get(tid) for f in frames], [crop_teams[f].get(tid) for f in frames], numbers,
+                                      [overlaps[f][tid] for f in frames])
             for team, start, end in _runs(teams):
                 span = frames[start:end]
                 spans.append((tid, team, span, [(f, readings[f][tid][0]) for f in span

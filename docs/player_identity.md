@@ -59,6 +59,26 @@ The per-frame teams are smoothed (a centred majority over 0.5 s). Each run is re
 - **Colour alone isn't enough evidence:** an opponent overlapping a number crop can tint it. Protecting runs on colour alone made a "red #35" out of white #35 with a red defender in front.
 - **Neighbours are compared near the boundary:** a long neighbouring run can show another number further away, after a later swap between teammates.
 
+**A change of team in a stack of players waits for the new colour** (`_settle`). When two opponents stand pressed together, the box shows both jerseys and stays on its own player. The tracker swaps only when they separate. So a team change is moved later when three things hold:
+- the change opens with a mixed stretch, the new team under 75% of the votes;
+- the run before it was at least 85% its colour over the last 2 s;
+- during the mixed stretch the box overlaps another box at IoU 0.46 or more.
+
+The boundary goes to where the new colour is 85% pure for a whole second, at most 1.5 s later.
+
+In NCAA c011 Wichita State's #0 Lufile posted up in the corner with Kentucky's #1 Young pressed against him. Young's "1" was read twice inside Lufile's box, and the box was cut 1.2 s early. Lufile's ball went to Kentucky: a false "Team 2 gains the ball", Lufile's miss credited to Kentucky, and the defensive rebound logged as offensive.
+
+The overlap condition is what makes the rule work. Without it, the moved boundaries were checked against the ground truth on the 15 SportsMOT clips:
+- **Stacked boxes (IoU 0.47–0.50):** all 4 moves of 10 frames or more were right.
+- **Lower overlap (IoU 0.11–0.45):** all 7 moves were wrong. There the box had already gone to the other player, and the mix was its old player still in view.
+
+Without the condition IDF1 fell 0.818 → 0.816; with it IDF1 is 0.819 and HOTA 0.679 (from 0.678), and no clip is lower. This is a small sample, and the threshold sits between 0.45 and 0.47.
+
+Events changed in 3 clips, each checked by eye:
+- **NCAA c011:** right as above, plus a pass VanVleet → Lufile at 12.0 s.
+- **2018 c004 at 13.2 s:** a false "turnover by O'Hea, stolen by Taurasi" became Stewart's pass to Taurasi.
+- **2010 c012:** the unnumbered P32 is now #14 Voronov.
+
 An earlier attempt at splitting on jersey color alone was rejected (see [team_assignment.md](team_assignment.md)), because it split single players into up to 6 IDs. The number-crop colors and these three rules are what make it usable.
 
 **Number changes within a team.** The confident readings of each team run are segmented by a small dynamic program. Each segment costs 10 plus one per reading that disagrees with its number, and the cheapest segmentation wins. The penalty is high on purpose: misreadings can be confident and sustained. In video_3, white #18 is read as "11" (up to 0.93 confidence) and then "12" for about 1.5 s while blurred, and a low penalty split him into three players. A same-team swap therefore needs a long, consistent run of the new number to be split.
