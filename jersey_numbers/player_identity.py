@@ -120,6 +120,23 @@ def _largest_overlaps(players):
     return {t: float(iou[i].max()) if len(ids) > 1 else 0.0 for i, t in enumerate(ids)}
 
 
+def _contacts(frames, boxes, overlaps, max_jump=0.5):
+    """
+    Per frame of one track: how much its box touches another box (the largest IoU), or 1.0 where
+    the tracker could have lost its player without touching anyone: after a gap in the track,
+    or where the box centre moves more than max_jump of its width in one frame.
+    """
+    out = []
+    for i, (f, box, iou) in enumerate(zip(frames, boxes, overlaps)):
+        jumped = False
+        if i > 0:
+            prev = boxes[i - 1]
+            moved = abs((box[0] + box[2]) - (prev[0] + prev[2])) / 2
+            jumped = frames[i - 1] != f - 1 or moved > max_jump * max(box[2] - box[0], 1)
+        out.append(1.0 if jumped else iou)
+    return out
+
+
 def _runs(labels):
     """[(label, start, end)] for runs of equal labels; end is exclusive."""
     runs = []
@@ -201,8 +218,9 @@ class PlayerIdentifier:
                  crop_weight=5, min_team_purity=0.75, min_swap_crops=3, split_penalty=10.0, min_number_reads=3, min_number_share=0.5, max_overlap_frames=2,
                  join_gap_s=1.5, join_base_m=1.0, join_speed=2.5, join_edge_frames=5, join_jersey_s=0.5, handover_s=0.25,
                  min_digit_run=10, min_teammate_reads=20, roster=None, gray_share=0.25, settle_purity=0.85, max_settle_s=1.5,
-                 settle_iou=0.46):
+                 settle_iou=0.46, touch_iou=0.1):
         self.fps = fps
+        self.touch_iou = touch_iou                    # a box that overlaps no other this much can't swap players
         self.settle_iou = settle_iou                  # ...and only where the box overlaps another this much
         self.settle_purity = settle_purity            # a team change waits for the new colour to be this pure
         self.max_settle = int(round(max_settle_s * fps))   # ...for at most this long
@@ -234,7 +252,7 @@ class PlayerIdentifier:
 
     # --- 1. per-frame team of each track --------------------------------------------------------
 
-    def _track_teams(self, torso, crop, numbers=None, overlaps=None):
+    def _track_teams(self, torso, crop, numbers=None, overlaps=None, contact=None):
         """
         Team per frame for one track, changing only where the track really moves to another
         player. numbers[i] is the confident jersey number read in the track's i-th frame (or None).
@@ -261,7 +279,10 @@ class PlayerIdentifier:
              crop to back the change (a real swap is usually 85-100% one color). A run of at least
              max_occlusion with min_swap_crops confidently read crops in its color is kept: in video_4
              a box went from white #1 to red #22 to white #35, and four blurred crops (read at 0.7)
-             of the wrong color made the 2.4 s on red #22 look doubtful
+             of the wrong color made the 2.4 s on red #22 look doubtful. A run of at least max_occlusion
+             whose torsos hold its colour is kept too (torso_held)
+           - runs whose every change of team came while the box touched no other box (untouched):
+             the tracker can't have moved to another player, so the colour is wrong
            Neither the occlusion nor the last rule applies to a run whose confident readings show a different
            number from the runs on both sides (at least min_swap_crops of them): then the box
            really was on another player. In video_4 a red #5's track sat on white #9 for 0.8 s,
@@ -387,6 +408,33 @@ class PlayerIdentifier:
             sure = Counter(crop[i] for i in range(run[1], run[2]) if numbers[i] is not None and crop[i] is not None)
             return sure[run[0]] >= self.min_swap_crops and sure[run[0]] * 2 > sum(sure.values())
 
+        def torso_held(run):
+            """
+            At least max_occlusion long, torsos settle_purity its colour, and fewer than min_swap_crops
+            confidently read number crops of another colour: a couple of crops can't overturn it. 2010 c008 at 14.2-16.6
+            s: a box on a Russian ball handler, red in 48 of 55 torsos, read Billups's white "4" twice
+            through him (Billups right behind); at 5x those made the run 74% pure, and it was absorbed
+            into the box's later 1.5 s on Billups, so Russia's ball became USA's.
+            """
+            if length(run) < self.max_occlusion:
+                return False
+            torsos = Counter(torso[i] for i in range(run[1], run[2]) if torso[i] is not None)
+            others = sum(1 for i in range(run[1], run[2]) if numbers[i] is not None and crop[i] is not None and crop[i] != run[0])
+            return (bool(torsos) and torsos[run[0]] >= self.settle_purity * sum(torsos.values())
+                    and others < self.min_swap_crops)
+
+        def untouched(runs, k):
+            """
+            Every change of team at run k's edges came while the box touched no other box (contact
+            under touch_iou within team_window / 2 either side, the colour smoothing's reach): the tracker can't have moved to
+            another player, so the colour is wrong, not the person.
+            """
+            if contact is None:
+                return False
+            w = self.team_window // 2
+            edges = ([runs[k][1]] if k > 0 else []) + ([runs[k][2]] if k + 1 < len(runs) else [])
+            return bool(edges) and all(max(contact[max(0, e - w):e + w + 1]) < self.touch_iou for e in edges)
+
         length = lambda r: r[2] - r[1]
         runs = relabel(_runs(smooth))
         while len(runs) > 1:
@@ -396,9 +444,10 @@ class PlayerIdentifier:
                         and not other_player(runs, k)]
             impure = [k for k in range(len(runs))
                       if purity(runs[k]) < self.min_team_purity and not other_player(runs, k)
-                      and not (length(runs[k]) >= self.max_occlusion and backed(runs[k]))]
+                      and not (length(runs[k]) >= self.max_occlusion and backed(runs[k])) and not torso_held(runs[k])]
             same = [k for k in range(len(runs)) if same_number(runs, k)]
-            candidates = short or same or occluded or impure
+            alone = [k for k in range(len(runs)) if untouched(runs, k) and not other_player(runs, k)]
+            candidates = short or same or occluded or impure or alone
             if not candidates:
                 break
             k = min(candidates, key=lambda r: length(runs[r]))
@@ -460,8 +509,10 @@ class PlayerIdentifier:
         spans = []                                    # (track, team, frames, confident readings)
         for tid, frames in frames_of.items():
             numbers = [readings[f][tid][0] if tid in readings[f] and readings[f][tid][1] >= self.min_conf else None for f in frames]
+            track_overlaps = [overlaps[f][tid] for f in frames]
+            contact = _contacts(frames, [player_tracks[f][tid]["bbox"] for f in frames], track_overlaps)
             teams = self._track_teams([torso_teams[f].get(tid) for f in frames], [crop_teams[f].get(tid) for f in frames], numbers,
-                                      [overlaps[f][tid] for f in frames])
+                                      track_overlaps, contact)
             for team, start, end in _runs(teams):
                 span = frames[start:end]
                 spans.append((tid, team, span, [(f, readings[f][tid][0]) for f in span

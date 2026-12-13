@@ -18,8 +18,12 @@ from .dead_ball import is_dead
 class PassDetector:
     def __init__(self, fps, max_gap_s=1.5, min_pass_m=1.0, min_keep_s=1.0, max_flyby_s=0.6, max_contact_s=1.0, max_long_contact_s=1.2, max_handover_s=0.25, max_same_iou=0.3, min_hold_conf=0.2,
                  clear_conf=0.5, min_clear_frames=2, min_seen_share=0.8, min_apart_frames=3, min_clear_hold=3, min_clear_share=0.3,
-                 max_relabel_s=0.5, relabel_iou=0.5, max_missing_frames=2):
+                 max_relabel_s=0.5, relabel_iou=0.5, max_missing_frames=2, max_blip_frames=2, max_ball_speed=30.0):
         self.fps = fps
+        # A hold this short that the ball would have had to reach faster than max_ball_speed (m/s;
+        # hard passes are about 15) is a false ball detection near that player (_drop_blips)
+        self.max_blip = max_blip_frames
+        self.max_ball_speed = max_ball_speed
         self.max_gap = int(round(max_gap_s * fps))
         # A steal keeps the ball: the new team must hold on this long (nobody holding it in between
         # counts as still theirs) before the ball goes back. Otherwise it was the holder detection
@@ -147,7 +151,7 @@ class PassDetector:
                 del stretches[a:b + 1]
         return stretches
 
-    def holder_stretches(self, holders, player_teams, positions, touches=(), ball_conf=None):
+    def holder_stretches(self, holders, player_teams, positions, touches=(), ball_conf=None, player_tracks=None):
         """
         The stretches of one player holding the ball, in order, without fly-bys (_drop_flybys).
         A shot rising past another player's box is handled by the shot detector (ShotDetector).
@@ -155,6 +159,7 @@ class PassDetector:
         the ball, so a catch-and-pass counts as a pass in and a pass out.
         ball_conf: per frame the selected ball's detection confidence (0 where not detected);
         stretches where the ball was mostly unseen are dropped (_ball_seen).
+        player_tracks: per frame boxes, for teammates running past the ball handler (_drop_passing_mates).
         """
         stretches = self.stretches(holders, player_teams)
         if ball_conf is not None:
@@ -163,7 +168,61 @@ class PassDetector:
             if holders[f] is None:
                 stretches.append({"holder": pid, "team": player_teams.get(pid), "start": f, "end": f + 1, "touch": True})
         stretches.sort(key=lambda st: st["start"])
+        stretches = self._drop_blips(stretches, positions)
+        if player_tracks is not None:
+            stretches = self._drop_passing_mates(stretches, player_tracks)
         return self._drop_flybys(stretches)
+
+    def _drop_passing_mates(self, stretches, player_tracks, min_iou=0.2):
+        """
+        Drop a teammate's hold under max_flyby frames between two holds by the same player, if the
+        teammate's box overlaps the holder's (IoU min_iou) during it: a teammate running past the
+        dribbler, whose box was nearest the ball for a moment. SportsMOT 2018 c004 at 30.0 s: #14
+        Charles ran past #6 Bird dribbling up the court, and read as a pass to Charles and back.
+        Touches are kept: a quick tap back is a real give-and-go.
+        """
+        out = list(stretches)
+        k = 1
+        while k + 1 < len(out):
+            a, b, c = out[k - 1], out[k], out[k + 1]
+            if (a["holder"] == c["holder"] != b["holder"] and a["team"] == b["team"] and not b.get("touch")
+                    and b["end"] - b["start"] < self.max_flyby
+                    and b["start"] - a["end"] <= self.max_gap and c["start"] - b["end"] <= self.max_gap
+                    and any(a["holder"] in player_tracks[f] and b["holder"] in player_tracks[f]
+                            and self._iou(player_tracks[f][a["holder"]], player_tracks[f][b["holder"]]) >= min_iou
+                            for f in range(b["start"], b["end"]) if f < len(player_tracks))):
+                del out[k]
+                continue
+            k += 1
+        return out
+
+    def _drop_blips(self, stretches, positions):
+        """
+        Drop holds of at most max_blip frames (not touches) that the ball would have had to reach
+        from the previous holder faster than max_ball_speed: a ball detection on something else
+        near that player. SportsMOT 2018 c001 at 14.7 s: while the camera panned, a ball found in
+        the stands by #6 Bird made a one-frame hold 10.2 m from #12 Taurasi a frame after her hold,
+        and Taurasi's pass to #14 Charles became two passes through Bird. Longer holds are kept: the
+        passer's hold often runs on into the flight, so a real catch can look instant.
+        """
+        def xy(pid, frames):
+            for f in frames:
+                if 0 <= f < len(positions) and pid in positions[f]:
+                    return positions[f][pid]
+            return None
+
+        kept = []
+        for st in stretches:
+            prev = kept[-1] if kept else None
+            if (prev is not None and not st.get("touch") and st["end"] - st["start"] <= self.max_blip
+                    and prev["holder"] != st["holder"]):
+                p = xy(prev["holder"], range(prev["end"] - 1, prev["end"] - 4, -1))
+                q = xy(st["holder"], range(st["start"], st["end"] + 2))
+                seconds = max(1, st["start"] - prev["end"] + 1) / self.fps
+                if p is not None and q is not None and np.hypot(p[0] - q[0], p[1] - q[1]) / seconds > self.max_ball_speed:
+                    continue
+            kept.append(st)
+        return kept
 
     def _ball_seen(self, conf):
         """Was the ball really seen during a hold? conf: its detection confidence per frame, 0 where undetected."""
@@ -207,8 +266,12 @@ class PassDetector:
                     return player_tracks[f][pid]
             return None
 
-        # The passer's last box up to 5 frames before the release, the receiver's first up to 5 after the catch
-        pairs = [(box_near(a["holder"], range(release, release - 6, -1)), box_near(b["holder"], range(catch, catch + 6)))]
+        # The passer's last box up to 0.5 s before the release, the receiver's first up to 0.5 s after
+        # the catch. 2018 c004 at 16.0 s: #15 Griner's own box ran on as the unnumbered P12 while her
+        # label sat on Australia's Cambage; P12's box ended 0.3 s before the "release" and Griner's
+        # "pass" to herself took the assist from Taurasi
+        reach = int(round(0.5 * self.fps))
+        pairs = [(box_near(a["holder"], range(release, release - 1 - reach, -1)), box_near(b["holder"], range(catch, catch + 1 + reach)))]
         for f in (release, catch):
             pairs.append((player_tracks[f].get(a["holder"]), player_tracks[f].get(b["holder"])))
         for pa, pb in pairs:
@@ -270,10 +333,12 @@ class PassDetector:
         flights:      (start, end) frames where the ball was seen in free flight (find_flights): they
                       don't count towards max_gap, since the ball wasn't lost
 
-        There is no ball-speed check: holder stretches start and end at the possession smoothing's
-        boundaries, accurate to a few frames, so a real short pass often has no gap at all (video_3:
-        P6 to red #12 over 8 m, red #2 to the wing over 6 m). A ball flying past a box is handled by
-        the fly-by rule (opponents) and the shot detector (a shot rising past a teammate).
+        There is no ball-speed check on passes: holder stretches start and end at the possession
+        smoothing's boundaries, accurate to a few frames, so a real short pass often has no gap at all
+        (video_3: P6 to red #12 over 8 m, red #2 to the wing over 6 m). Only holds of a frame or two
+        that the ball can't have reached are dropped (_drop_blips). A ball flying past a box is handled
+        by the fly-by rule (opponents), a teammate running past (_drop_passing_mates) and the shot
+        detector (a shot rising past a teammate).
 
         Returns a time-ordered list of events, each a dict:
             "type":     "pass" or "turnover"
@@ -284,7 +349,7 @@ class PassDetector:
             "length":   metres between the two players at release and catch (None if unknown)
         """
         events = []
-        stretches = self.holder_stretches(holders, player_teams, positions, touches, ball_conf)
+        stretches = self.holder_stretches(holders, player_teams, positions, touches, ball_conf, player_tracks)
         shot_frames = [e["frame"] for e in shots if e["type"] == "shot"]
         # From a missed shot to its rebound the ball is loose: touches at the rim and tips are no
         # passes or steals (SportsMOT v_00HRwkvvjtQ_c005 at 13.5 s: a shooter's teammate held the

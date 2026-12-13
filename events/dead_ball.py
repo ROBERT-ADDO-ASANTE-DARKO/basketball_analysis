@@ -25,8 +25,9 @@ def dead_balls(shots, stretches, positions, fps, max_s=8.0, behind_m=0.5, live_m
       taken, or max_s have passed
     Baskets known only from the score graphic are skipped: when they went in isn't known.
 
-    Returns [{"start", "live", "team" (gets the ball), "inbounder" (player ID or None)}]; "live" is
-    the last frame of the inbounder's hold when there is one.
+    Returns [{"start", "live", "team" (gets the ball), "inbounder" (player ID or None), "half" (0 or 1:
+    the half of the court the basket was scored in, from the shooter's position; None if unknown)}];
+    "live" is the last frame of the inbounder's hold when there is one.
     """
     ignore = {k for e in shots for k in e.get("ignore", [])}
     stretches = [s for s in stretches if (s["holder"], s["start"]) not in ignore]
@@ -66,14 +67,26 @@ def dead_balls(shots, stretches, positions, fps, max_s=8.0, behind_m=0.5, live_m
                 break
         if live is None:
             live = min([limit] + [e["frame"] for e in attempts if e["frame"] > start])
-        out.append({"start": start, "live": live, "team": team, "inbounder": inbounder})
+        half = None if shot.get("xy") is None else int(shot["xy"][0] > COURT_LENGTH / 2)
+        out.append({"start": start, "live": live, "team": team, "inbounder": inbounder, "half": half})
     return out
 
 
 def drop_inbound_shots(shots, dead):
-    """Remove missed "shots" that are an inbound pass flying past the hoop (video_4 at 19.9 s), and their rebounds."""
+    """
+    Remove missed "shots" that are an inbound pass, and their rebounds:
+    - the inbounder's throw flying past the hoop (video_4 at 19.9 s)
+    - with the inbounder not found, a "shot" by the team getting the ball while it is still dead,
+      from the half the basket was just scored in: that team attacks the other end. 2018 c001 at
+      21.3 s: Australia's #15 George threw the ball in from under the basket after Bird's three,
+      arms up, and her court position, a little inside the baseline, didn't pass for an inbound
+    """
+    def own_end(e, d):
+        return (d["inbounder"] is None and e["team"] == d["team"] and d["half"] is not None and e.get("xy") is not None
+                and int(e["xy"][0] > COURT_LENGTH / 2) == d["half"])
     thrown = {e["frame"] for e in shots if e["type"] == "shot" and not e["made"]
-              and any(d["inbounder"] is not None and d["inbounder"] == e["shooter"] and d["start"] < e["release"] <= d["live"]
+              and any(d["start"] < e["release"] <= d["live"]
+                      and ((d["inbounder"] is not None and d["inbounder"] == e["shooter"]) or own_end(e, d))
                       for d in dead)}
     return [e for e in shots if (e["shot"] if e["type"] == "rebound" else e["frame"]) not in thrown]
 

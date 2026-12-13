@@ -201,7 +201,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
                if not any(a <= f < b for a, b in flights)]          # nobody touches a ball in free flight
     pass_detector = PassDetector(fps)
     raw_holders = holders
-    stretches = pass_detector.holder_stretches(raw_holders, player_teams, player_positions, touches, ball_conf)
+    stretches = pass_detector.holder_stretches(raw_holders, player_teams, player_positions, touches, ball_conf, player_tracks)
 
     # Shots (the ball near the hoop), makes and rebounds, then passes and turnovers from the order of
     # ball holders; a change of holder across a shot is a rebound or an inbound, not a turnover
@@ -297,7 +297,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     output_video_frames = ball_tracks_drawer.draw(output_video_frames, ball_tracks)
     output_video_frames = possession_drawer.draw_holder_markers(output_video_frames, player_tracks, holders)
     output_video_frames = events_drawer.draw_pressure(output_video_frames, pressure, player_tracks)       # ball handler to nearest defender
-    output_video_frames = events_drawer.draw_game(output_video_frames, events, player_tracks, hoop_boxes)   # arcs, bursts
+    output_video_frames = events_drawer.draw_game(output_video_frames, events, player_tracks, hoop_boxes,
+                                                   player_positions, court_homographies)   # arcs, bursts, cut paths
     # Minimap dots show the jersey number when it was read (no room for more than two characters)
     output_video_frames = minimap_drawer.draw(output_video_frames, player_positions, player_assignment, referee_positions,
                                               {pid: info["number"] or "" for pid, info in players.items()},

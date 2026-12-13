@@ -54,6 +54,20 @@ The console lists every correction, and the events list marks shots "(score grap
 
 c001, c003, c005 and c008: nothing to correct.
 
+**SportsMOT FIBA clips:** Women's World Cup 2018 AUS–USA (`v_5ekaksddqrc` c001–c005, one layout) and the 2010 World Championship final USA–RUS (`v_BgwzTUxJaeU` c008, c012, c014). In both, the lighter jersey's team is on the left or top box. Each make the tracking found was checked against the graphic and by eye:
+
+| Clip, shot | Before | After |
+|---|---|---|
+| 2018 c002, 13.1 s, Australia's #8 Cambage | made | missed: the jumper comes off the rim, USA gathers it and pushes up, and the score stays 27–38 for 11 s |
+| 2018 c003, 30.4 s, Australia's #10 Ebzery | made | missed (27–40 for 9 s). Taurasi's defensive rebound and her pass to Charles now show |
+| 2018 c004, 16.8 s, USA's #15 Griner | made | missed (27–40 for 11 s). Australia's Talbot rebounds. The false self-pass assist by "P12" before it is also gone ([events.md](events.md#passes-and-turnovers)) |
+| 2010 c008, 11.4 s, Russia's P9 | made | missed (8–6 until the clip ends at 20 s). Russia's offensive rebound keeps the ball, and its holds that the dead ball had hidden now count |
+| 2010 c014, 18.4 s, Russia's #13 Khvostov three | made | made, confirmed |
+
+**The 2010 boxes are taller than the digits.** Cropped to the digits' height, the "6" in c008 read at 0.86–0.90, always right but under the 0.9 needed. So the graphic never counted as readable and the false make stood. A few pixels more above and below gave 0.97–0.998 on all three clips, with two-digit scores unchanged.
+
+**Left alone near the end of a clip:** a make within 6 s of the end can't be checked, because the graphic may not show it yet. Of these, Bird's three in 2018 c001 (20.3 s) is right: the shot clock stops and resets. Two are wrong: Bykov's three in 2010 c008 (18.7 s) and Voronov's corner shot in 2010 c012 (23.6 s, off the back of the rim).
+
 ## Limitations
 
 - **Needs a score graphic** and a config entry per broadcast layout. Without one, makes come from the ball alone, as before.
