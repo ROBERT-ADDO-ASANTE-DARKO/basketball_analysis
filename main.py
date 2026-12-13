@@ -7,7 +7,7 @@ from utils.shot_classifier import ShotClassifier
 from stats.combine import combine_runs
 from tracking import HoopDetector, PlayerTracker, BallTracker, RefereeDetector, RefereeTracker, find_referee_tracks, stitch_tracks
 from tracking.camera_motion import get_camera_motion
-from drawers import EventsDrawer, PlayerTracksDrawer, BallTracksDrawer, RefereeTracksDrawer, SpeedAndDistanceDrawer, MinimapDrawer, positions_by_frame, PossessionDrawer
+from drawers import EventsDrawer, PlayerTracksDrawer, BallTracksDrawer, RefereeTracksDrawer, SpeedAndDistanceDrawer, MinimapDrawer, positions_by_frame, PossessionDrawer, PoseDrawer
 from team_assigner import TeamAssigner
 from speed_and_distance import SpeedAndDistanceEstimator
 from ball_possession import BallPossessionDetector, find_flights, find_hidden_carries, join_hidden_carries
@@ -15,6 +15,7 @@ from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, pr
 from stats.team_metrics import add_team_metrics, attacking_sides, possessions, pressure_by_frame, spacing_by_frame
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, load_roster, read_jersey_numbers, player_labels
 from events import CutDetector, PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
+from events.shot_pose import ShotPoseChecker
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
 from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, wrong_end_share, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
@@ -25,6 +26,7 @@ DEFAULT_BALL_MODEL = "models/model.pt"
 BALL_MODELS = {"own": (DEFAULT_BALL_MODEL, 640), "broadcast": ("models/ball_detector_2.pt", 1280)}
 # Jersey number detector: fine-tuned on SportsMOT frames (docs/player_identity.md)
 NUMBER_MODEL = "models/jersey_number_detector_sportsmot.pt"
+POSE_MODEL = "models/yolo11m-pose.pt"         # stock COCO pose model, only run around shots (events/shot_pose.py)
 
 
 def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, league="nba", ball_model=DEFAULT_BALL_MODEL,
@@ -224,6 +226,11 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     # After a basket the ball is the other team's, and dead until they inbound it (events/dead_ball.py)
     dead = dead_balls(shots, stretches, player_positions, fps)
     shots = drop_inbound_shots(shots, dead)
+    # Pose around each shot (events/shot_pose.py): is the shooter's arm up at the release (else find
+    # the real release or shooter, or mark the shot doubtful), and did a defender contest it?
+    shot_pose = ShotPoseChecker(POSE_MODEL, fps)
+    shot_pose.check(shots, video_frames, player_tracks, ball_tracks, player_teams, player_positions,
+                    os.path.join(stub_dir, "shot_pose.pkl"))
     events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf, dead, flights),
                     key=event_frame)
     find_assists(events, fps)          # a pass that leads directly to a made basket
@@ -262,6 +269,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     output_video_frames = player_tracks_drawer.draw(video_frames, player_tracks, player_assignment, labels)
     output_video_frames = referee_tracks_drawer.draw(output_video_frames, referee_tracks)
     output_video_frames = SpeedAndDistanceDrawer().draw(output_video_frames, player_tracks, speed_and_distance)
+    output_video_frames = PoseDrawer().draw(output_video_frames, shot_pose.skeletons)   # shooter and contesting defender
 
     # Minimap in this court's own colors, sampled from the video (players and referees masked out)
     occluders = [[p["bbox"] for p in players.values()] + [r["bbox"] for r in refs.values()]
@@ -378,7 +386,11 @@ def print_events(events, labels, fps):
             else:
                 who = "an unseen shooter" if e.get("score") == "unseen" else "an unknown player"
             source = {"unseen": " (score graphic only)", "confirmed": " (score graphic)"}.get(e.get("score"), "")
-            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {who} (Team {e['team']}), {result}{assist}{source}")
+            contest = f", {e['contest']}" if e.get("contest") else ""
+            pose = {"moved": f" (release from pose, {e['release'] / fps:.1f} s)",
+                    "shooter": f" (shooter from pose, was {name(e['pose_from'][1])})" if e.get("pose_from") else "",
+                    "doubtful": " (doubtful: shooter not seen shooting)"}.get(e.get("pose"), "")
+            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {who} (Team {e['team']}), {result}{contest}{assist}{source}{pose}")
         elif e["type"] == "possession":
             how = {"transition": f"transition, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "transition",
                    "half court": f"half court, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "half court",

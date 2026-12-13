@@ -17,7 +17,7 @@ _PLAYER_SUMS = ("seconds", "distance", "distance_with_ball", "distance_without_b
                 "steals", "shots", "makes", "points", "threes", "threes_made", "offensive_rebounds",
                 "defensive_rebounds", "assists", "cuts", "cuts_got_ball", "flash_cuts",
                 "v_cuts", "l_cuts", "give_and_goes", "screens_set", "screens_used", "curls", "flares", "ucla_cuts",
-                "picks_set", "picks_used", "pick_rolls", "pick_pops")
+                "picks_set", "picks_used", "pick_rolls", "pick_pops", "contested_shots", "open_shots")
 _TEAM_EXTRA_SUMS = ("player_seconds", "possessions_transition", "possessions_half_court",
                     "possessions_front_court", "possessions_unknown",
                     "spacing_seconds_offense", "spacing_seconds_defense")

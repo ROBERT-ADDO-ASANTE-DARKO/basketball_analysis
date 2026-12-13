@@ -9,3 +9,4 @@ from .speed_and_distance_drawer import SpeedAndDistanceDrawer
 from .minimap_drawer import MinimapDrawer, positions_by_frame
 from .possession_drawer import PossessionDrawer
 from .events_drawer import EventsDrawer
+from .pose_drawer import PoseDrawer

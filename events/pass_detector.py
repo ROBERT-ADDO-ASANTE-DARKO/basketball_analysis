@@ -428,12 +428,13 @@ def add_event_stats(player_stats, team_stats, events):
     turnovers, steals, shots, makes, points, three-point attempts and makes, offensive and
     defensive rebounds, assists (events.find_assists), off-ball cuts and those that got the ball,
     flash cuts, V-cuts, L-cuts and give-and-goes, and off-ball screens set and used (with curls, flares
-    and UCLA cuts off them), and picks set and used (with rolls and pops by the screener).
+    and UCLA cuts off them), and picks set and used (with rolls and pops by the screener), and
+    contested and open shots (events/shot_pose.py).
     """
     keys = ("passes", "passes_received", "pass_distance", "turnovers", "steals", "shots", "makes", "points",
             "threes", "threes_made", "offensive_rebounds", "defensive_rebounds", "assists", "cuts", "cuts_got_ball",
             "flash_cuts", "v_cuts", "l_cuts", "give_and_goes", "screens_set", "screens_used", "curls", "flares",
-            "ucla_cuts", "picks_set", "picks_used", "pick_rolls", "pick_pops")
+            "ucla_cuts", "picks_set", "picks_used", "pick_rolls", "pick_pops", "contested_shots", "open_shots")
     for s in list(player_stats.values()) + list(team_stats.values()):
         s.update({k: 0.0 if k == "pass_distance" else 0 for k in keys})
 
@@ -454,6 +455,8 @@ def add_event_stats(player_stats, team_stats, events):
         elif e["type"] == "shot":
             who = [player_stats.get(e["shooter"]), team]
             add(who, "shots")
+            if e.get("contest") in ("contested", "open"):
+                add(who, f"{e['contest']}_shots")
             if e["points"] == 3:
                 add(who, "threes")
             if e["made"]:

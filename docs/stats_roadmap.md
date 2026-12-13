@@ -190,6 +190,8 @@ Distance alone doesn't work: a legal Eurostep or long gather covers 3–4 m, and
 
 So pose works on this footage for where players' feet and bodies are. Counting steps needs smoothing over time, a fix for left/right ankle swaps, and stays unreliable in contact, which is exactly where travels happen. Pose would also help other things: shooting form, jumps (rebounds, blocks), and a better foot point for court positions than the bottom of the box.
 
+**Pose around shots (adopted).** Pose run on players near the ball around each shot checks that the shooter has the ball in a hand with the arms up at the release, which fixes or flags shots with a wrong shooter box or release (8 of 9 on the clips), and labels each shot contested or open ([events.md](events.md#shots-from-pose)). Other ideas from the same test, not built: shot type from the jump (every real shot on the clips was a jump shot or layup, so there was nothing to tell apart), post-ups from which way a player faces, dribble hand and crossovers (needs dribble detection), and box-outs.
+
 **Pose for the ball holder and team colour (tested, not adopted).** Two more tests, on the documented holder failures (video_4 55–57 s, video_3 0.2–0.8 s and 1.8–2.8 s, NCAA c003 43.3–44.8 s):
 
 | Test | Result |

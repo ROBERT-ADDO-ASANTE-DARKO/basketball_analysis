@@ -274,3 +274,31 @@ When the ball goes in, it belongs to the other team, and it's dead until they th
 | 29.7 s | Ohio State pass | Nothing: handing the ball to the inbounder |
 | 36.3 s | Turnover, stolen by Texas #21 | Nothing: Ohio State still had to inbound |
 | 70.9 and 71.9 s | Two Ohio State passes | Nothing. Neither was one; Texas steals the inbound here and scores again, which isn't detected |
+
+## Shots from pose
+
+`events/shot_pose.py` runs a stock pose model (`yolo11m-pose`, COCO keypoints, not fine-tuned) on players near the ball for about a second around each shot, each box cropped and enlarged to 384 px tall. Nothing else uses pose; travel and other ideas are in [stats_roadmap.md](stats_roadmap.md#9-travel-detection-and-pose-not-planned). Poses are cached per segment as `shot_pose.pkl`.
+
+**Is the shooter shooting?** Within 0.1 s of the release, the shooter has the ball within 0.2 box heights of a wrist and a wrist above the head. A raised arm alone isn't enough: in a scramble for a rebound, players raise their arms without the ball. If not:
+1. **Release moved or shooter changed:** the last frame from 0.6 s before the release to the attempt where the shooter, or a teammate near the ball, has the ball in a hand with the arms up. The latest frame wins, whoever it is: trying the listed shooter first moved NCAA c011's release to #1 Young holding the ball in a crowd at 14.8 s, while a teammate went up with it at 15.2 s.
+2. **Doubtful:** otherwise the shot is kept, and the console marks it "doubtful: shooter not seen shooting", for review.
+
+**Contested or open:** at the release, an opponent within 2 m on the court or 1.1 shooter heights in the image with a wrist above the head, or an arm raised to shoulder height and reaching toward the shooter. Reaching counts because a defender closing out often stretches an arm forward rather than up (NCAA c003 33.3 s). The image distance counts because court positions are smoothed over 1 s: with court positions alone, four closeouts read as open (NCAA c001 32.5 s, c007 5.2 s, 2018 c001 20.3 s, 2010 c008 3.2 s), the defender lagging behind where they were. The CSV counts `contested_shots` and `open_shots` per player and team. In the video, the shooter's skeleton is drawn in amber from 0.5 s before the release to 0.3 s after, and the contesting defender's in red for 0.3 s either side of it.
+
+**Checked by eye** on 38 shots in the 19 videos, with sheets from 0.4 s before the release to 0.2 s after. 9 had a wrong shooter box or release: a box on the wrong player, a scramble with the ball on the floor, a player still dribbling, or no shot in the frames.
+
+| Result | Shots |
+|---|---|
+| Shooter changed, right | FIBA Asia 31.3 s (#13 Sakakini → #6 Abu-Shamala), 2018 c002 22.5 s (#14 Charles in a scramble → #6 Bird's jumper), 2010 c012 23.6 s (#7 Fridzon, the ball on the floor → #14 Voronov's jumper), NCAA c011 15.2 s (#1 Young beside a scramble → P15, the Kentucky player who goes up with it) |
+| Release moved | NCAA c007 8.4 s (to #22's putback, 0.56 s later: right); 2018 c001 21.3 s (0.4 s earlier: unclear) |
+| Doubtful, right | FIBA Asia 15.1 s (still dribbling), video_4 33.8 s (a box on another player), video_4 67.9 s (no pose) |
+| Doubtful, wrong | 2018 c001 20.3 s: Bird's jump shot, with the ball not detected in her hands at the release |
+| Real shots kept | 27 of 28 (video_2's release moved 0.13 s earlier) |
+
+A first rule, the arms up without the ball, passed two of the bad shots (NCAA c011 15.2 s, 2018 c002 22.5 s) and flagged two real ones. Checking the shooter's arms at the release frame alone flagged 8 of the 9 bad shots, and 2 real shots.
+
+Contests: a wrist above the head was right each of the 15 times it fired, and missed 4 contests: an arm reaching forward (NCAA c003 33.3 s), crowded layups (2018 c003 10.6 s, c005 38.6 s), and video_1, where the defender had no skeleton. With the reach rule all four are contested. Of the 38 shots, 28 come out contested, 9 open and 1 without a reading. Open is less certain than contested: a defender hidden behind the shooter has no pose.
+
+Where a shooter changed, an assist to the old shooter goes (FIBA Asia 31.3 s, 2010 c012 23.6 s). No other events changed on the 19 videos.
+
+**Limits:** someone's box must be on the real shooter within 0.6 s of the release; a crowd hides arms and the ball (Bird's doubtful jumper); a doubtful shot still counts; and the image distance to a defender overstates closeness for a player far behind the shooter in depth.
