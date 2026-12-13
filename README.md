@@ -1,10 +1,106 @@
 # Basketball video analysis
 
-Player and team statistics from a single broadcast video of a basketball game. The pipeline tracks the players, referees and ball, maps every frame onto the court, identifies players by team and jersey number, and works out who has the ball. From that it detects passes, turnovers, shots, makes, rebounds and assists, and measures speed, distance, pressure on the ball handler and team spacing.
+**Player and team statistics from a single broadcast video of a basketball game.** The pipeline tracks the players, referees and ball, maps every frame onto the court, and names the players from their jersey numbers. It works out who has the ball, then detects passes, steals, shots, makes, rebounds, assists, off-ball cuts, screens and pick-and-rolls. It measures speed, distance, defensive pressure and team spacing along the way.
 
-![An annotated output frame: players labelled by jersey number with speed and distance, the pass just made, a minimap with team spacing, and the stats panel](docs/images/output_frame.jpg)
+![The pipeline's output on a college game: a pass, a pick-and-roll by #35 for #21, #21's pull-up jumper with her pose and the contesting defender's, and the make at the rim, with the minimap and live stats panel](docs/images/hero.gif)
 
-*video_2: Thunder (light blue) against Timberwolves (red). The minimap shows each team's covered area. The panel shows possession, passes, turnovers, field goals, points, rebounds, assists, spacing and pressure. The latest pass (#1 to #23, 4.3 m) is drawn on the court.*
+*Texas against Ohio State: a pass to #21, a pick by #35, #21's pull-up jumper with the shooter's and the contesting defender's pose, and "+2" at the rim. The minimap shows every player on the court, and the panel keeps each team's stats live.*
+
+## Highlights
+
+- **One camera, no extra hardware:** everything comes from the broadcast video, with court positions in metres from a per-frame homography.
+- **Players by name:** jersey numbers are detected and read, matched to a team roster, and used to stitch broken tracks back into players. On 15 [SportsMOT](https://github.com/MCG-NJU/SportsMOT) clips with ground truth, this lifts IDF1 from 0.485 (the raw tracker) to 0.827.
+- **Basketball events:** passes, turnovers and steals, 2- and 3-point shots, makes, rebounds and assists. Off-ball, it finds basket, backdoor, flash, V- and L-cuts, give-and-goes, curls, flares, UCLA cuts, and pick-and-roll or pick-and-pop.
+- **Checked against the broadcast:** makes are confirmed against the score graphic, and a pose model checks the shooter at the release and labels each shot contested or open.
+- **Tested on real footage:** NBA, NCAA men's and women's, FIBA and Women's World Cup broadcasts. Every event was checked frame by frame, and the fixes are written up in [docs/](docs/).
+
+## Core features
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/players.jpg" alt="Kentucky and Wichita State players labelled with jersey number and name"></td>
+<td width="50%"><img src="docs/images/output_frame.jpg" alt="An NBA frame with a pass arc, the minimap with each team's covered area, and the stats panel"></td>
+</tr>
+<tr>
+<td><b>Players by number and name.</b> Each player's number is read by PARSeq, and the roster gives the name. A player whose number is never read stays anonymous (<code>P11</code>) rather than guessed.</td>
+<td><b>Passes, minimap and live stats.</b> A pass draws itself from passer to receiver. The minimap shows the court positions and each team's covered area, and the panel keeps possession, passes, field goals, rebounds, assists, spacing and pressure.</td>
+</tr>
+<tr>
+<td><img src="docs/images/shot.jpg" alt="A shooter's skeleton at the release with a defender's skeleton contesting, then +2 at the rim"></td>
+<td><img src="docs/images/steal.jpg" alt="Gold steal rings around the Sacramento player who took the ball"></td>
+</tr>
+<tr>
+<td><b>Shots with pose.</b> A pose model checks the shooter has the ball overhead at the release and finds a defender contesting. The ball dropping through the rim, or the score graphic, confirms the make.</td>
+<td><b>Steals and turnovers.</b> A change of team without a shot is a turnover, but only if the new team keeps the ball. Flicker between a dribbler and a defender in contact doesn't count.</td>
+</tr>
+<tr>
+<td><img src="docs/images/cut.jpg" alt="A basket cut: the cutter's path on the floor, a ring at his feet and a named tag"></td>
+<td><img src="docs/images/shot_chart.png" alt="Shot chart with makes and misses by team"></td>
+</tr>
+<tr>
+<td><b>Off-ball cuts and screens.</b> The cutter's run is drawn on the floor with a pulsing ring at his feet and a named tag. Screens, the curls and flares off them, and pick-and-roll are found the same way.</td>
+<td><b>Shot chart.</b> Every shot at the shooter's position, made or missed, with the shooter and any assist.</td>
+</tr>
+</table>
+
+<img src="docs/images/heatmaps.png" alt="Heatmaps of where each team's players spent their time">
+
+*Where each team's players spent their time over a 46 s NCAA clip.*
+
+## Architecture
+
+```mermaid
+flowchart LR
+    V[/Broadcast video/] --> SC[Scene cuts<br/>live shots only]
+    SC --> DET[Detection<br/>YOLO: players, refs,<br/>ball, hoop]
+    SC --> KP[Court keypoints<br/>YOLO pose, 33 landmarks]
+    DET --> TR[Tracking<br/>ByteTrack]
+    KP --> H[Homography<br/>pixels to metres]
+    TR --> TEAM[Teams<br/>jersey colour]
+    TR --> NUM[Jersey numbers<br/>YOLO + PARSeq]
+    TEAM --> ID[Player identity<br/>split, merge, join<br/>+ roster names]
+    NUM --> ID
+    H --> POS[Court positions<br/>speed, distance]
+    ID --> POS
+    DET --> BALL[Ball path<br/>and holder]
+    ID --> BALL
+    BALL --> EV[Events<br/>passes, steals, shots,<br/>rebounds, assists]
+    POS --> EV
+    SG[Score graphic<br/>PARSeq] --> EV
+    PO[Pose<br/>YOLO11 pose] --> EV
+    EV --> OFF[Off-ball<br/>cuts, screens, picks]
+    POS --> OFF
+    EV --> OUT[/Annotated video, stats CSV,<br/>shot chart, heatmaps/]
+    OFF --> OUT
+    POS --> OUT
+```
+
+1. **Detection and tracking.** A YOLO model detects players, referees, the ball and the hoop, and ByteTrack follows each person across frames ([ball_detector.md](docs/ball_detector.md)).
+2. **Court mapping.** A YOLO pose model finds 33 court landmarks per frame, and a homography maps image pixels to court metres. Frames with an unreliable fit are rejected, and people off the court (crowd, bench, staff) are dropped ([court_filter.md](docs/court_filter.md), [minimap.md](docs/minimap.md)).
+3. **Teams.** Jersey colours are clustered into the two teams ([team_assignment.md](docs/team_assignment.md)).
+4. **Player identity.** Jersey numbers are detected by a fine-tuned YOLO model and read by [PARSeq](https://github.com/baudm/parseq), used zero-shot with digits only. A track is split where it jumps to another player, judged by number-crop colours, readings and box contact. Pieces with the same team and number are merged. Pieces that continue each other on the court within a short gap are joined ([player_identity.md](docs/player_identity.md)).
+5. **Ball and possession.** The ball's path is chosen among several candidates per frame, ignoring objects that stay still on the court, such as a bottle by the baseline. The holder is the player whose hands are nearest the ball ([ball_possession.md](docs/ball_possession.md)).
+6. **Events.** Passes and turnovers come from the order of ball holders. Shots, makes and rebounds come from the ball near the hoop. Makes are confirmed against the broadcast's score graphic when there is one, and pose checks the shooter ([events.md](docs/events.md), [score_graphic.md](docs/score_graphic.md)). Off-ball cuts, screens and picks come from the players' court paths while their team has the ball ([cuts.md](docs/cuts.md)).
+7. **Speed, distance and team metrics.** These come from smoothed court positions ([speed_and_distance.md](docs/speed_and_distance.md), [team_metrics.md](docs/team_metrics.md)).
+8. **Edited broadcasts.** Scene cuts are detected, and replays, close-ups and graphics are skipped. Each live shot is analysed on its own, and players are combined across shots by team and number ([scene_cuts.md](docs/scene_cuts.md)).
+
+## Results
+
+**Tracking and identity** on the 15 SportsMOT basketball clips (NCAA, FIBA and Women's World Cup; 25–96 s each), against their ground-truth boxes (`training/eval_sportsmot.py`):
+
+| | MOTA | IDF1 | HOTA |
+|---|---|---|---|
+| Raw tracker (ByteTrack) | 0.879 | 0.485 | 0.459 |
+| After player identity | 0.879 | **0.827** | **0.684** |
+
+**Models:**
+
+| Model | Metric |
+|---|---|
+| Court keypoints (YOLO pose) | pose mAP50 0.955 |
+| Jersey number detector, fine-tuned on SportsMOT frames | mAP50 0.95, recall 0.93 on held-out clips (first version 0.89, 0.81) |
+
+**Events** were checked by eye, frame by frame, on all 19 videos: four of our own clips and the 15 SportsMOT clips. Wrong events were traced to their cause and fixed. The fixes and what still goes wrong are written up in [docs/](docs/), and [docs/stats_roadmap.md](docs/stats_roadmap.md) tracks the status.
 
 ## What you get
 
@@ -12,23 +108,12 @@ For each input video, in `output_videos/`:
 
 | File | Contents |
 |---|---|
-| `<clip>_output.avi` | The video with overlays: players labelled by jersey number (or `P7` when unread) with speed and distance covered, referees, the ball and its holder, passes and shots as arcs, the shooter's skeleton around each shot (and the defender who contested it), off-ball cuts, a line from the ball handler to the nearest defender, a minimap, a possession bar and a live stats panel |
+| `<clip>_output.avi` | The video with overlays: players labelled by jersey number and name (or `P7` when unread) with speed and distance covered, referees, the ball and its holder, passes and shots as arcs, the shooter's skeleton around each shot (and the defender who contested it), off-ball cuts, screens and picks, a line from the ball handler to the nearest defender, a minimap, a possession bar and a live stats panel |
 | `<clip>_output_stats.csv` | One row per player: time on screen, distance (with and without the ball), sprints, top speed, time by speed and court zone, touches, passes, turnovers, steals, shots, makes, points, threes, rebounds, assists, off-ball cuts (flash cuts and give-and-goes counted too), off-ball screens and picks set and used, contested and open shots, and pressure while on the ball |
 | `<clip>_output_shot_chart.png` | Every shot at the shooter's position, made or missed, by team |
 | `<clip>_output_heatmaps.png` | Where each team's players spent their time |
 
 The console also prints the players found, every stretch of possession, every event in order, a player table and team summaries.
-
-## How it works
-
-1. **Detection and tracking.** A YOLO model detects players, referees, the ball and the hoop, and ByteTrack follows each person across frames.
-2. **Court mapping.** A YOLO pose model finds 33 court landmarks per frame, and a homography maps image pixels to court metres. Frames with an unreliable fit are rejected, and people off the court (crowd, bench, staff) are dropped ([court_filter.md](docs/court_filter.md), [minimap.md](docs/minimap.md)).
-3. **Teams.** Jersey colours are clustered into the two teams ([team_assignment.md](docs/team_assignment.md)).
-4. **Player identity.** Jersey numbers are detected by a YOLO model and read by [PARSeq](https://github.com/baudm/parseq), used zero-shot with digits only. A track is split where it jumps to another player. Pieces showing the same team and number are joined, and so are pieces that continue each other on the court within a short gap ([player_identity.md](docs/player_identity.md)).
-5. **Ball and possession.** The ball's path is chosen among several candidates per frame, ignoring objects that stay still on the court, such as a bottle by the baseline. The holder is the player whose hands are nearest the ball ([ball_possession.md](docs/ball_possession.md)).
-6. **Events.** Passes and turnovers come from the order of ball holders. Shots, makes and rebounds come from the ball near the hoop, and makes are confirmed against the broadcast's score graphic when there is one ([events.md](docs/events.md), [score_graphic.md](docs/score_graphic.md)). A pose model run around each shot checks that the shooter has the ball in a hand with the arms up at the release, and whether a defender contested it ([events.md](docs/events.md#shots-from-pose)). Off-ball cuts are runs at the basket, or flashes to the high post, by a player without the ball, including give-and-goes, V-cuts and L-cuts, off-ball screens with the curls, flares and UCLA cuts off them, and pick-and-roll ([cuts.md](docs/cuts.md)).
-7. **Speed, distance and team metrics.** These come from smoothed court positions ([speed_and_distance.md](docs/speed_and_distance.md), [team_metrics.md](docs/team_metrics.md)).
-8. **Edited broadcasts.** Scene cuts are detected, and replays, close-ups and graphics are skipped. Each live shot is analysed on its own, and players are combined across shots by team and number ([scene_cuts.md](docs/scene_cuts.md)).
 
 ## Setup
 
@@ -40,7 +125,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-The three models the pipeline needs are in `models/`. PARSeq is downloaded through `torch.hub` from its authors' repository the first time it runs, and cached afterwards.
+The trained models the pipeline needs are in `models/`. PARSeq is downloaded through `torch.hub` from its authors' repository the first time it runs, and cached afterwards. The YOLO11 pose model is downloaded by Ultralytics on first use.
 
 ## Usage
 
@@ -56,6 +141,7 @@ python main.py input_videos/fiba_game.mp4 --ball broadcast --league fiba  # NBA,
 
 - **League:** `--league nba|wnba|ncaa|fiba` sets the three-point line, for 2 vs 3 points, the court zones and the drawn court. The default is `nba`.
 - **Ball detector:** `--ball own` (the default) uses `models/model.pt`, which is best on our own clips. `--ball broadcast` uses the ball-only detector, which finds far more balls in NBA, FIBA and SportsMOT broadcasts but takes red sleeves for the ball in video_4 ([ball_detector.md](docs/ball_detector.md)).
+- **Rosters:** add each team's numbers and names for your video to [configs/rosters.json](configs/rosters.json) to label players by name. Without an entry, players are labelled by number.
 - **Caching:** results of every slow step (detection, keypoints, number reading) are cached in `stubs/<clip>/`, so later runs on the same clip are fast. Delete that folder if you replace a video with a different one of the same name.
 - **Speed:** about 2.7 s per frame on a CPU, uncached, so a 10 s clip takes about 15 minutes. A GPU is much faster.
 - **Score graphic:** to confirm makes from the broadcast's score, add the positions of the two scores for your video to [configs/score_regions.json](configs/score_regions.json). Without an entry, makes come from the ball alone.
@@ -74,16 +160,16 @@ python main.py input_videos/fiba_game.mp4 --ball broadcast --league fiba  # NBA,
 
 The training notebooks in `training/` run on GPUs through [Modal](https://modal.com) and download data from [Roboflow](https://roboflow.com). To use them you need your own Modal account (`modal token new`) and a `.env` file in the project root with your `ROBOFLOW_API_KEY`. `.env` is git-ignored, and notebook outputs are stripped on commit with nbstripout (`nbstripout --install`).
 
-## Accuracy and limitations
+**Built with:** Ultralytics YOLO, ByteTrack (`trackers`), supervision, PARSeq, PyTorch, OpenCV, NumPy, SciPy, scikit-learn and pandas; Modal and Roboflow for training.
 
-This was developed and checked on four short clips: three NBA possessions of 4–8 s, and a 77 s edited college broadcast. Results were checked frame by frame against the video. The details are in `docs/`, along with what still goes wrong:
+## Limitations
 
 - **Only what the camera sees.** Players out of view aren't tracked, so team spacing and pressure are "among the players in view", and distances undercount.
 - **Identity needs a readable number.** Pieces without a number are joined only across short gaps (up to 1.5 s, close by on the court). A player whose number is never read and who leaves the view for longer stays as separate pieces (`P7`), and can't be matched across scene cuts.
-- **Scrambles under the basket.** In a crowd, the ball can sit in a defender's box, and the tracker can lose the shooter among defenders. The score graphic fixes makes and the scoring team, and the shot is placed where the ball was, but the shooter may be unknown (`?`) or a guess.
+- **Scrambles under the basket.** In a crowd, the ball can sit in a defender's box, and the tracker can lose the shooter among defenders. The score graphic fixes makes and the scoring team, but the shooter may be unknown (`?`) or a guess.
+- **Makes at the very end of a clip** can't be checked against the score graphic, which may not show them yet.
 - **Ball height is unknown.** With one camera, a lob and a bounce pass look alike, and out-of-bounds passes aren't detected.
-
-[docs/stats_roadmap.md](docs/stats_roadmap.md) tracks what's done, the known issues and what's next, including testing on the longer [SportsMOT](https://github.com/MCG-NJU/SportsMOT) clips.
+- **Thresholds for cuts, screens and picks were set by eye** on these clips, with no ground truth to measure them against.
 
 ## Project layout
 
@@ -92,15 +178,19 @@ main.py               the pipeline, and the command line
 tracking/             player, referee, ball and hoop detection and tracking
 court_keypoints/      court landmarks, homographies, off-court filtering, court colours
 team_assigner/        team colours
-jersey_numbers/       number detection, PARSeq reading, player identity
+jersey_numbers/       number detection, PARSeq reading, rosters, player identity
 ball_possession/      ball holder per frame
-events/               passes, turnovers, shots, rebounds, assists, score graphic
+events/               passes, turnovers, shots, rebounds, assists, score graphic, pose, cuts, screens, picks
 speed_and_distance/   smoothed court positions, speed and distance
 stats/                player and team stats, team metrics, CSV, heatmaps, shot chart, combining shots
 drawers/              all video overlays and the minimap
 utils/                video reading and writing, caching, scene cuts, live-shot classification
-configs/              score graphic positions per video
+configs/              score graphic positions and rosters per video
 training/             training notebooks (Modal), dataset tools, evaluation scripts
 docs/                 design notes and results for each part
-models/               the three trained models
+models/               the trained models
 ```
+
+## Acknowledgements
+
+Screenshots are from broadcast footage, shown for illustration; the videos themselves aren't included. The 15 test clips and their ground truth come from [SportsMOT](https://github.com/MCG-NJU/SportsMOT) (Cui et al., ICCV 2023). Jersey numbers are read with [PARSeq](https://github.com/baudm/parseq) (Bautista and Atienza, ECCV 2022). The training datasets are listed under [Models and training](#models-and-training).

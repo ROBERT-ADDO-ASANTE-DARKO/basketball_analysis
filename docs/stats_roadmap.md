@@ -120,7 +120,7 @@ The items below are kept for reference.
 
 **Status: all 15 clips run** (the other 11 on 2026-12-06, 25–96 min each on CPU) and re-rendered with every change since. The first four, one from each game, were watched in full and fixed (below). The other 11 have had the problems found along the way fixed, not a full check of their events.
 
-Over all 15 clips, identities up to the identity step score IDF1 0.825, HOTA 0.683 and 1043 ID switches against the ground truth ([player_identity.md](player_identity.md)), after rosters, Australia's green-on-yellow numbers and the number detector fine-tuned on SportsMOT. The tables below are from the first four clips' first run.
+Over all 15 clips, identities up to the identity step score IDF1 0.827, HOTA 0.684 and 1044 ID switches against the ground truth ([player_identity.md](player_identity.md)), after rosters, Australia's green-on-yellow numbers and the number detector fine-tuned on SportsMOT. The tables below are from the first four clips' first run.
 
 **Data.** SportsMOT's validation split (MCG-NJU, ICCV 2023, CC BY-NC 4.0) has 15 basketball clips of 20–49 s (8.4 min in all), at 720p and 25 fps. They come from 4 broadcast games and contain no shot changes. Every player is boxed and keeps one ground-truth ID for the whole clip.
 - `training/sportsmot_to_video.py` turns the clips into videos at `D:/sportsmot/videos/`, kept outside OneDrive because the 15 clips take 729 MB. It saves the ground truth to `training/datasets/sportsmot_gt/`.

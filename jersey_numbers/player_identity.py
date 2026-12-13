@@ -384,8 +384,15 @@ class PlayerIdentifier:
             if n < self.min_swap_crops or other_number(runs[k], number):
                 return False
             near = 2 * self.min_swap_crops
-            before = [x for x in numbers[runs[k - 1][1]:runs[k - 1][2]] if x is not None][-near:] if k > 0 else []
-            after = [x for x in numbers[runs[k + 1][1]:runs[k + 1][2]] if x is not None][:near] if k + 1 < len(runs) else []
+            # The neighbour's number from its own colour's crops: one read on a crop of the other
+            # colour is the box's earlier player, still in it as the colour turns. FIBA Asia: a box on
+            # white #15 turned red 1.2 s before it moved on to red #6, and read white "15" three
+            # times in that stretch; taken as red #6's number, white #15's 6.9 s looked like him
+            # tinted and went to red, and his handoff to #7 Castro became a steal
+            def own(run):
+                return [numbers[i] for i in range(run[1], run[2]) if numbers[i] is not None and crop[i] in (None, run[0])]
+            before = own(runs[k - 1])[-near:] if k > 0 else []
+            after = own(runs[k + 1])[:near] if k + 1 < len(runs) else []
             return any(main_number(side)[0] == number and main_number(side)[1] >= self.min_swap_crops for side in (before, after))
 
         def other_number(run, number):
@@ -435,6 +442,24 @@ class PlayerIdentifier:
             edges = ([runs[k][1]] if k > 0 else []) + ([runs[k][2]] if k + 1 < len(runs) else [])
             return bool(edges) and all(max(contact[max(0, e - w):e + w + 1]) < self.touch_iou for e in edges)
 
+        def own_number(run):
+            """The number the run reads at least min_swap_crops times on number crops of its own colour, or None."""
+            number, n = main_number([numbers[i] for i in range(run[1], run[2]) if crop[i] == run[0]])
+            return number if n >= self.min_swap_crops else None
+
+        def two_players(runs, k):
+            """
+            Run k and every neighbour each read their own number in their own colour, all different:
+            two players, whatever the contact. FIBA Asia at 0-6.9 s: white #15 ("15" 13 times, all
+            white crops), then red #6; the colour turned red 0.3 s before the box moved on to red
+            #6, with no box near, and the no-contact rule made the 6.9 s red. A neighbour with no
+            number of its own is still taken as the colour gone wrong: 2010 c012, 2.2 s of a red
+            tint with no reading after 11 s of white #6.
+            """
+            number = own_number(runs[k])
+            neighbours = [own_number(runs[j]) for j in (k - 1, k + 1) if 0 <= j < len(runs)]
+            return number is not None and bool(neighbours) and all(m is not None and m != number for m in neighbours)
+
         length = lambda r: r[2] - r[1]
         runs = relabel(_runs(smooth))
         while len(runs) > 1:
@@ -446,7 +471,7 @@ class PlayerIdentifier:
                       if purity(runs[k]) < self.min_team_purity and not other_player(runs, k)
                       and not (length(runs[k]) >= self.max_occlusion and backed(runs[k])) and not torso_held(runs[k])]
             same = [k for k in range(len(runs)) if same_number(runs, k)]
-            alone = [k for k in range(len(runs)) if untouched(runs, k) and not other_player(runs, k)]
+            alone = [k for k in range(len(runs)) if untouched(runs, k) and not other_player(runs, k) and not two_players(runs, k)]
             candidates = short or same or occluded or impure or alone
             if not candidates:
                 break
