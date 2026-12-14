@@ -12,10 +12,12 @@ from team_assigner import TeamAssigner
 from speed_and_distance import SpeedAndDistanceEstimator
 from ball_possession import BallPossessionDetector, find_flights, find_hidden_carries, join_hidden_carries
 from stats import PlayerStatsCalculator, draw_shot_chart, draw_team_heatmaps, print_stats, write_stats_csv
+from stats.referee_stats import print_referee_stats, referee_stats, write_referee_csv
 from stats.team_metrics import add_team_metrics, attacking_sides, possessions, pressure_by_frame, spacing_by_frame
 from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdentifier, load_roster, read_jersey_numbers, player_labels
 from events import CutDetector, PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
 from events.shot_pose import ShotPoseChecker
+from events.referee_signals import RefereeSignals, signal_counts
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
 from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, wrong_end_share, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
@@ -26,7 +28,7 @@ DEFAULT_BALL_MODEL = "models/model.pt"
 BALL_MODELS = {"own": (DEFAULT_BALL_MODEL, 640), "broadcast": ("models/ball_detector_2.pt", 1280)}
 # Jersey number detector: fine-tuned on SportsMOT frames (docs/player_identity.md)
 NUMBER_MODEL = "models/jersey_number_detector_sportsmot.pt"
-POSE_MODEL = "models/yolo11m-pose.pt"         # stock COCO pose model, only run around shots (events/shot_pose.py)
+POSE_MODEL = "models/yolo11m-pose.pt"         # stock COCO pose model: around shots (events/shot_pose.py) and on referees (events/referee_signals.py)
 
 
 def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, league="nba", ball_model=DEFAULT_BALL_MODEL,
@@ -114,6 +116,8 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     for old, new in sorted(referee_ids.items()):
         joined.setdefault(new, []).append(old)
     print("Referee tracks:", ", ".join(f"R{new} = " + " + ".join(f"#{o}" for o in olds) for new, olds in sorted(joined.items())))
+    # Saved for training/modal_referee_pose.py, which fills referee_pose.pkl on a GPU; not read back
+    save_stub(os.path.join(stub_dir, "referee_tracks.pkl"), referee_tracks)
 
     # Drop people at the court edge whose shirt matches neither team (bench players standing at
     # the sideline, in warm-ups). Only edge tracks are checked: a real player's color can look off
@@ -231,6 +235,11 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     shot_pose = ShotPoseChecker(POSE_MODEL, fps)
     shot_pose.check(shots, video_frames, player_tracks, ball_tracks, player_teams, player_positions,
                     os.path.join(stub_dir, "shot_pose.pkl"))
+    # Referees' signals from pose (events/referee_signals.py): a three-point attempt signalled makes a
+    # 2 near the line a three, and the made three is noted
+    referee_signals = RefereeSignals(POSE_MODEL, fps)
+    referee_poses = referee_signals.poses(video_frames, referee_tracks, os.path.join(stub_dir, "referee_pose.pkl"))
+    signals, signal_notes, other_arms = referee_signals.apply(shots, referee_poses, league)
     events = sorted(shots + pass_detector.detect(raw_holders, player_teams, player_positions, shots, touches, player_tracks, ball_conf, dead, flights),
                     key=event_frame)
     find_assists(events, fps)          # a pass that leads directly to a made basket
@@ -260,6 +269,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
                                    sharp=sharp_paths)
     events = sorted(events + cuts, key=event_frame)
     print_events(events, names, fps)
+    print_referee_signals(signals, signal_notes, other_arms, fps)
     referee_positions = positions_by_frame(referee_estimates, court_positions(referee_tracks, court_homographies), len(video_frames))
 
     # Draw player, referee and ball tracks on video frames
@@ -267,7 +277,7 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     referee_tracks_drawer = RefereeTracksDrawer()
     ball_tracks_drawer = BallTracksDrawer()
     output_video_frames = player_tracks_drawer.draw(video_frames, player_tracks, player_assignment, labels)
-    output_video_frames = referee_tracks_drawer.draw(output_video_frames, referee_tracks)
+    output_video_frames = referee_tracks_drawer.draw(output_video_frames, referee_tracks, signals, fps)
     output_video_frames = SpeedAndDistanceDrawer().draw(output_video_frames, player_tracks, speed_and_distance)
     output_video_frames = PoseDrawer().draw(output_video_frames, shot_pose.skeletons)   # shooter and contesting defender
 
@@ -284,6 +294,10 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     print_stats(player_stats, team_stats, labels=names)
     output_base = os.path.splitext(output_video_path)[0]
     write_stats_csv(player_stats, output_base + "_stats.csv", players, names if roster else None)
+    # Referees: distance, speed and signals (stats/referee_stats.py)
+    ref_stats = referee_stats(fps, referee_tracks, referee_estimates, referee_positions, league=league)
+    print_referee_stats(ref_stats, signals=signal_counts(signals))
+    write_referee_csv(ref_stats, output_base + "_referees.csv", signal_counts(signals))
     draw_team_heatmaps(player_positions, player_assignment, court_colors, player_tracks_drawer.team_colors, output_base + "_heatmaps.png",
                        league=league)
     draw_shot_chart(events, court_colors, player_tracks_drawer.team_colors, labels, output_base + "_shot_chart.png",
@@ -391,7 +405,9 @@ def print_events(events, labels, fps):
             pose = {"moved": f" (release from pose, {e['release'] / fps:.1f} s)",
                     "shooter": f" (shooter from pose, was {name(e['pose_from'][1])})" if e.get("pose_from") else "",
                     "doubtful": " (doubtful: shooter not seen shooting)"}.get(e.get("pose"), "")
-            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {who} (Team {e['team']}), {result}{contest}{assist}{source}{pose}")
+            signal = "".join(f", {what} signalled by R{e[key]}" for key, what in (("three_signal", "three"), ("made_signal", "made three"))
+                             if e.get(key) is not None)
+            print(f"  {e['frame'] / fps:5.1f} s        {kind}shot by {who} (Team {e['team']}), {result}{contest}{assist}{signal}{source}{pose}")
         elif e["type"] == "possession":
             how = {"transition": f"transition, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "transition",
                    "half court": f"half court, crossed half court in {e['seconds']:.1f} s" if e["seconds"] is not None else "half court",
@@ -430,6 +446,21 @@ def print_events(events, labels, fps):
             print(f"  {e['release'] / fps:5.1f}-{e['catch'] / fps:5.1f} s  {what}")
     if not events:
         print("  none")
+
+def print_referee_signals(signals, notes, others, fps):
+    """The referees' signals matched to shots, the changes they made, and raised arms matched to nothing."""
+    print("Referee signals:")
+    what = {"three_attempt": "three-point attempt", "three_made": "made three"}
+    for s in signals:
+        print(f"  {s['start'] / fps:5.1f}-{s['end'] / fps:5.1f} s  R{s['referee']}: {what[s['kind']]} (shot at {s['shot_frame'] / fps:.1f} s)")
+    if not signals:
+        print("  none")
+    for n in notes:
+        print("  " + n)
+    for r in others:
+        print(f"  {r['start'] / fps:5.1f}-{r['end'] / fps:5.1f} s  R{r['referee']} raised {'both arms' if r['both'] else 'an arm'}, "
+              "near no shot (not counted; for review)")
+
 
 def print_possession_summary(holders, holder_teams, final_share, fps, labels=None):
     """Each stretch of possession (who, team, when), then each team's share over the clip."""

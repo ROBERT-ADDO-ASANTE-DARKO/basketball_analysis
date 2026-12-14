@@ -203,6 +203,8 @@ The NBA template is 7.24 m. A FIBA court is also smaller (28 × 15 m), but by un
 
 **video_4 with `--league ncaa`:** shot counts and points are unchanged (Texas 6/8 for 12, Ohio State 2/2 for 4), and players' time beyond the arc rises by up to 3 s each. One make changed on position: the 56.5 s basket was given to #21 at 6.89 m from the rim, beyond the college line, so it came out as a three, and the score graphic corrected it to 2. The video showed the shooter was wrong, not the line: see the next section.
 
+**A referee's three-point signal decides a shot on the line.** When a referee signals a three-point attempt or a made three for a 2 taken within 1.5 m of the line, the shot becomes a three. In NCAA c011 at 28.5 s, James Young's basket was 0.3 m inside the line by our court mapping, and the referee raised an arm as he shot ([referees.md](referees.md)).
+
 ## Shooter at the ball at the release
 
 The shooter is the last holder before the attempt. In a crowded drive that can be the wrong player, with the shot placed where that player was standing.

@@ -218,6 +218,10 @@ A check built on this (a holder whose box wears the other team's jersey for 0.3 
 
 Each shows in the video, the minimap, the console and the stats CSV.
 
+## 11. Referees
+
+**Status: stats and three-point signals done** ([referees.md](referees.md)). Each referee's time in view, distance, speed and sprints go to `<clip>_output_referees.csv`. Pose reads the three-point attempt and made-three signals (16 on the 19 videos, all right by eye), and a signal makes a 2 on the line a three (NCAA c011 at 28.5 s). Next, if clips with fouls called in view are found: whistles and fouls. Also open: reading the referees' numbers to join their pieces, and positioning (lead, trail, centre) and coverage of each play.
+
 ## Order
 
 **Done:** sections 1, 2, 3, 4, 7 and 10, scene cuts, replays and the league option from section 5, ball detection, and running all 15 SportsMOT clips (section 8).

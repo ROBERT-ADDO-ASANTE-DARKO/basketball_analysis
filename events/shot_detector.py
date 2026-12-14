@@ -40,6 +40,17 @@ def is_three(xy, league="nba"):
     return math.hypot(dx - RIM_X, y - MID_Y) > radius
 
 
+def three_point_margin(xy, league="nba"):
+    """How far a court position (metres) is beyond the nearer basket's three-point line: negative inside it."""
+    radius, corner_y = three_point_line(league)
+    x, y = xy
+    dx = min(x, COURT_LENGTH - x)
+    side = abs(y - MID_Y) - (MID_Y - corner_y)            # beyond the corner's straight line
+    arc = math.hypot(dx - RIM_X, y - MID_Y) - radius
+    # In the corners the line is straight; elsewhere the arc
+    return max(side, arc) if dx - RIM_X <= 0 or side >= 0 else arc
+
+
 class ShotDetector:
     def __init__(self, fps, league="nba", join_s=0.5, rebound_s=3.0, max_flyby_s=0.6, inbound_s=8.0, max_flight_s=0.5,
                  release_s=1.0, min_release_frames=3, max_holder_gap_s=3.0, drop_s=0.5, min_drop_frames=2):

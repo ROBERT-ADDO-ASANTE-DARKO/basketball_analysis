@@ -21,10 +21,10 @@ each shot, on a crop of each box enlarged to 384 px tall. Poses are cached per (
 import os
 import pickle
 
-import cv2
 import numpy as np
 
 from utils import save_stub
+from utils.pose import match_pose, pose_crop
 
 NOSE, LSH, RSH, LWR, RWR = 0, 5, 6, 9, 10
 
@@ -57,26 +57,10 @@ class ShotPoseChecker:
         box = tracks[f].get(pid)
         result = None
         if box is not None:
-            im = frames[f]
-            x1, y1, x2, y2 = box["bbox"]
-            h = y2 - y1
-            pad = 0.25 * h
-            X1, Y1 = int(max(0, x1 - pad)), int(max(0, y1 - pad))
-            X2, Y2 = int(min(im.shape[1], x2 + pad)), int(min(im.shape[0], y2 + pad))
-            crop = im[Y1:Y2, X1:X2]
-            if crop.size:
-                s = self.crop_height / crop.shape[0]
-                r = self.model(cv2.resize(crop, None, fx=s, fy=s), verbose=False)[0]
-                if r.keypoints is not None and len(r.keypoints) and r.keypoints.conf is not None:
-                    # the person in the crop who best matches the tracked box
-                    b = r.boxes.xyxy.cpu().numpy() / s + [X1, Y1, X1, Y1]
-                    ix = np.clip(np.minimum(b[:, 2], x2) - np.maximum(b[:, 0], x1), 0, None)
-                    iy = np.clip(np.minimum(b[:, 3], y2) - np.maximum(b[:, 1], y1), 0, None)
-                    inter = ix * iy
-                    iou = inter / ((x2 - x1) * (y2 - y1) + (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1]) - inter)
-                    i = int(np.argmax(iou))
-                    if iou[i] >= 0.4:
-                        result = (r.keypoints.xy[i].cpu().numpy() / s + [X1, Y1], r.keypoints.conf[i].cpu().numpy())
+            c = pose_crop(frames[f], box["bbox"], self.crop_height)
+            if c is not None:
+                crop, s, X1, Y1 = c
+                result = match_pose(self.model(crop, verbose=False)[0], box["bbox"], s, X1, Y1)
         self.cache[key] = result
         return result
 
