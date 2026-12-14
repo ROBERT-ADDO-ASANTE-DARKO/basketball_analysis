@@ -7,7 +7,10 @@ Referees are detected by `models/model.pt` (its Ref class), tracked, dropped whe
 1. **Referee stats** (`stats/referee_stats.py`): for each referee, time in view, distance, high-speed
    distance, top speed, sprints, and time by speed and court zone. They're printed after the player
    table and written to `<clip>_output_referees.csv`, with the referee's signals counted.
-2. **Signals from pose** (`events/referee_signals.py`): the three-point attempt and the made three,
+2. **Positions and coverage** (`events/referee_coverage.py`): lead, trail or center frame by frame,
+   shown on the video ("R1 LEAD"), and for each shot and steal the nearest referee, their distance,
+   and whether the view was open.
+3. **Signals from pose** (`events/referee_signals.py`): the three-point attempt and the made three,
    shown in the video by the referee's skeleton and a tag above them ("3PT ATTEMPT", "3PT GOOD"). A three-point signal makes a 2
    near the line a three.
 
@@ -82,7 +85,39 @@ referees point while play goes on.
 - Threes with no signal: the referee covering the shot is often out of view, and a missing signal
   says nothing.
 
+## Positions and coverage
+
+**Positions.** In three-person mechanics, with the ball in a team's front court:
+- the **lead** stands on the end line of the basket being attacked;
+- the **trail** stands deep on one sideline, toward half court;
+- the **center** stands on the other sideline, around the free-throw line extended.
+
+Each referee in view gets a position from their court distance to the attacked end line:
+- **Lead:** within 4 m of the end line.
+- **Back:** more than 2 m past half court while the ball is in the front court. A trail often stands on the half-court line.
+- **Transition:** within 3 s of a change of possession, or the ball not yet over half court. No position is given.
+- **Trail or center:** anyone in between. Officials rotate during a possession, so they're ranked by their mean distance from the end line over 3 s around each frame. The one furthest up is the trail and the next the center. With three up the floor, the rest are the lead stepped onto the court. A referee alone up the floor is a trail from 7.5 m.
+
+Positions are smoothed over 1 s. The video labels each referee ("R1 LEAD"), the console lists each referee's positions over time, and the referee CSV gives the seconds in each.
+
+**How good it is, checked by eye:**
+- The lead is right whenever the lead is in view.
+- Trail versus center depends on depth alone. Court positions are good to about 1 m, and the far side's are the least sure, so when the two stand at similar depths the labels can swap. In NCAA c001 they averaged 8.2 and 8.5 m from the end line.
+- A first version ranked them once per possession, but officials rotate during a possession, and a short piece of track could take over the ranking. A sliding 3 s window fixed both.
+- In 2010 c014 at 36.5 s, R2 is labelled lead while standing on the near sideline about 5 m from the end line. The actual lead on the far baseline isn't picked up by the referee detector until a moment later.
+
+**Coverage.** For each shot (at the release) and steal (at the catch), from the referees in view:
+- the nearest referee, their position and distance;
+- whether the view is open: no other player within 0.5 m of the line from the referee to the play on the court, leaving out the players in the play and anyone within 1 m of them;
+- whether the nearest referee was the official for that area: the lead for a play in the paint, otherwise the trail or center on the play's side of the court.
+
+Over the 19 videos there are 35 shots and steals with a known spot:
+- A referee was in view for all 35.
+- The view was open for 33.
+- For 21, the nearest referee was the one for that area.
+
+These describe the footage, not the officiating: the official for the area is often out of shot, and positions on the far side are the least sure.
+
 **Ideas, not built:**
 - Fouls and violations, with clips that show them called.
 - Reading the referees' numbers, to join their pieces like players'.
-- Referee positioning: lead, trail and centre spots, and coverage of each play.

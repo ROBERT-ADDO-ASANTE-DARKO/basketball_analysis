@@ -220,7 +220,7 @@ Each shows in the video, the minimap, the console and the stats CSV.
 
 ## 11. Referees
 
-**Status: stats and three-point signals done** ([referees.md](referees.md)). Each referee's time in view, distance, speed and sprints go to `<clip>_output_referees.csv`. Pose reads the three-point attempt and made-three signals (16 on the 19 videos, all right by eye), and a signal makes a 2 on the line a three (NCAA c011 at 28.5 s). Next, if clips with fouls called in view are found: whistles and fouls. Also open: reading the referees' numbers to join their pieces, and positioning (lead, trail, centre) and coverage of each play.
+**Status: stats, three-point signals, positions and coverage done** ([referees.md](referees.md)). Positions: lead, trail or center frame by frame (the lead is reliable; trail versus center is a guess when the two stand at similar depths). Coverage of each shot and steal: the nearest referee, their distance and whether the view was open. Each referee's time in view, distance, speed and sprints go to `<clip>_output_referees.csv`. Pose reads the three-point attempt and made-three signals (16 on the 19 videos, all right by eye), and a signal makes a 2 on the line a three (NCAA c011 at 28.5 s). Next, if clips with fouls called in view are found: whistles and fouls. Also open: reading the referees' numbers to join their pieces.
 
 ## Order
 

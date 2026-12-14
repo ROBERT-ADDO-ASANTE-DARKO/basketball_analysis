@@ -18,6 +18,7 @@ from jersey_numbers import JerseyNumberDetector, ParseqNumberReader, PlayerIdent
 from events import CutDetector, PassDetector, ShotDetector, add_event_stats, dead_ball_holders, dead_balls, drop_inbound_shots, event_frame, find_assists, find_touches
 from events.shot_pose import ShotPoseChecker
 from events.referee_signals import RefereeSignals, signal_counts
+from events.referee_coverage import RefereeCoverage, distance_to_ball, role_seconds
 from events.score_graphic import apply_score_changes, read_scores, readable_frames, score_changes, score_regions, side_teams
 from court_keypoints import LEAGUES, CourtKeypointDetector, choose_keypoints, get_court_homographies, wrong_end_share, find_off_court_tracks, find_edge_tracks, filter_tracks, court_positions, sample_court_colors
 
@@ -271,13 +272,19 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     print_events(events, names, fps)
     print_referee_signals(signals, signal_notes, other_arms, fps)
     referee_positions = positions_by_frame(referee_estimates, court_positions(referee_tracks, court_homographies), len(video_frames))
+    # Referee positions (lead, trail, center) and their coverage of each shot and steal (events/referee_coverage.py)
+    referee_coverage = RefereeCoverage(fps, league=league)
+    referee_roles = referee_coverage.roles(referee_positions, team_possession, holders, player_teams, player_positions,
+                                           attacking_sides(events, holders, player_teams, player_positions))
+    print_referee_positions(referee_roles, fps)
+    print_referee_coverage(referee_coverage.coverage(events, referee_positions, referee_roles, player_positions), names, fps)
 
     # Draw player, referee and ball tracks on video frames
     player_tracks_drawer = PlayerTracksDrawer()
     referee_tracks_drawer = RefereeTracksDrawer()
     ball_tracks_drawer = BallTracksDrawer()
     output_video_frames = player_tracks_drawer.draw(video_frames, player_tracks, player_assignment, labels)
-    output_video_frames = referee_tracks_drawer.draw(output_video_frames, referee_tracks, signals, fps)
+    output_video_frames = referee_tracks_drawer.draw(output_video_frames, referee_tracks, signals, fps, referee_roles)
     output_video_frames = SpeedAndDistanceDrawer().draw(output_video_frames, player_tracks, speed_and_distance)
     # Skeletons: the shooter and contesting defender around each shot, and each referee while signalling
     referee_skeletons = referee_signals.skeletons(signals, referee_poses, referee_tracks)
@@ -297,7 +304,9 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     output_base = os.path.splitext(output_video_path)[0]
     write_stats_csv(player_stats, output_base + "_stats.csv", players, names if roster else None)
     # Referees: distance, speed and signals (stats/referee_stats.py)
-    ref_stats = referee_stats(fps, referee_tracks, referee_estimates, referee_positions, league=league)
+    ref_stats = referee_stats(fps, referee_tracks, referee_estimates, referee_positions, league=league,
+                              roles=role_seconds(referee_roles, fps),
+                              ball_distance=distance_to_ball(referee_positions, holders, player_positions))
     print_referee_stats(ref_stats, signals=signal_counts(signals))
     write_referee_csv(ref_stats, output_base + "_referees.csv", signal_counts(signals))
     draw_team_heatmaps(player_positions, player_assignment, court_colors, player_tracks_drawer.team_colors, output_base + "_heatmaps.png",
@@ -462,6 +471,55 @@ def print_referee_signals(signals, notes, others, fps):
     for r in others:
         print(f"  {r['start'] / fps:5.1f}-{r['end'] / fps:5.1f} s  R{r['referee']} raised {'both arms' if r['both'] else 'an arm'}, "
               "near no shot (not counted; for review)")
+
+
+def print_referee_positions(roles, fps, min_s=0.5, gap_s=0.5):
+    """Each referee's positions over the clip: runs of one role of at least min_s, across gaps up to gap_s."""
+    print("Referee positions (lead, trail, center while the ball is in a front court):")
+    runs = {}
+    for f, frame in enumerate(roles):
+        for rid, role in frame.items():
+            r = runs.setdefault(rid, [])
+            if r and r[-1][0] == role and f - r[-1][2] <= max(1, int(gap_s * fps)):
+                r[-1][2] = f
+            else:
+                r.append([role, f, f])
+    for rid, r in sorted(runs.items()):
+        parts = [f"{role} {a / fps:.1f}-{b / fps:.1f} s" for role, a, b in r
+                 if role in ("lead", "trail", "center") and (b - a + 1) / fps >= min_s]
+        if parts:
+            print(f"  R{rid}: " + ", ".join(parts))
+
+
+def print_referee_coverage(plays, labels, fps):
+    """For each shot and steal: the nearest referee in view, their position and distance, whether the view
+    was open, and whether the official whose area it was was in view; then totals."""
+    name = lambda pid: labels.get(pid, pid)
+    print("Referee coverage (shots and steals):")
+    seen = open_view = expected = 0
+    for e in plays:
+        c = e["coverage"]
+        what = (f"shot by {name(e['shooter'])}" if e["type"] == "shot" else f"steal by {name(e['to'])} from {name(e['from'])}")
+        if not c["in_view"]:
+            print(f"  {c['frame'] / fps:5.1f} s  {what}: no referee in view")
+            continue
+        seen += 1
+        open_view += c["blocked"] == 0
+        view = "view open" if c["blocked"] == 0 else f"view blocked by {c['blocked']} player{'s' if c['blocked'] > 1 else ''}"
+        if c["expected"] is None:
+            area = "the official for that area not in view"
+        elif c["expected"] == c["nearest"]:
+            area = "the official for that area"
+        else:
+            area = f"the official for that area is R{c['expected']}"
+        expected += c["expected"] == c["nearest"]
+        print(f"  {c['frame'] / fps:5.1f} s  {what}: nearest R{c['nearest']} ({c['role'] or 'position unknown'}), "
+              f"{c['distance']:.1f} m, {view}; {area}")
+    if plays:
+        print(f"  {seen} of {len(plays)} plays with a referee in view; of those, {open_view} with an open view, "
+              f"{expected} with the nearest referee the one for that area")
+    else:
+        print("  none")
 
 
 def print_possession_summary(holders, holder_teams, final_share, fps, labels=None):

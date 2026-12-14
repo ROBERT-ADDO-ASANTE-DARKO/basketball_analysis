@@ -1,5 +1,6 @@
 """
-Referee stats over a clip: time in view, distance, speed, sprints, and time by speed and court zone.
+Referee stats over a clip: time in view, distance, speed, sprints, time by speed and court zone, time
+in each position (lead, trail, center; events/referee_coverage.py) and distance to the ball holder.
 
 They come from the same smoothed court paths as the players' (speed_and_distance), counted by
 PlayerStatsCalculator with no teams and no ball. Referees leave the camera's view more often than
@@ -13,25 +14,35 @@ import os
 
 from .player_stats import COURT_ZONES, SPEED_ZONES, PlayerStatsCalculator
 
-COLUMNS = ["seconds", "distance", "high_speed_distance", "max_speed_kmh", "sprints",
+ROLES = ("lead", "trail", "center", "back", "transition")   # as events/referee_coverage.py
+COLUMNS = ["seconds", "distance", "high_speed_distance", "max_speed_kmh", "sprints", "ball_distance",
+           *[f"{role}_seconds" for role in ROLES],
            *[f"{name}_seconds" for name, _, _ in SPEED_ZONES], *[f"{zone}_seconds" for zone in COURT_ZONES]]
 
 
-def referee_stats(fps, referee_tracks, referee_estimates, referee_positions, league="nba"):
+def referee_stats(fps, referee_tracks, referee_estimates, referee_positions, league="nba", roles=None, ball_distance=None):
     """
     referee_tracks:     per frame {referee_id: {"bbox": ...}}
     referee_estimates:  per frame {referee_id: {"speed", "distance", "position"}} (SpeedAndDistanceEstimator)
     referee_positions:  per frame {referee_id: (x, y)} (drawers.positions_by_frame)
 
+    roles:              {referee_id: {role: seconds}} (events/referee_coverage.role_seconds), optional
+    ball_distance:      {referee_id: mean metres to the ball holder} (events/referee_coverage.distance_to_ball), optional
+
     Returns {referee_id: stats}: seconds, distance, high_speed_distance, max_speed (m/s), sprints,
-    <speed zone>_seconds and <court zone>_seconds.
+    <speed zone>_seconds, <court zone>_seconds, <role>_seconds and ball_distance (None if unknown).
     """
     n = len(referee_tracks)
     stats, _ = PlayerStatsCalculator(fps, league=league).compute(referee_tracks, [{}] * n, referee_estimates,
                                                                  referee_positions, [None] * n, [None] * n)
     keep = ["seconds", "distance", "high_speed_distance", "max_speed", "sprints",
             *[f"{name}_seconds" for name, _, _ in SPEED_ZONES], *[f"{zone}_seconds" for zone in COURT_ZONES]]
-    return {rid: {k: s[k] for k in keep} for rid, s in stats.items()}
+    out = {}
+    for rid, s in stats.items():
+        out[rid] = {k: s[k] for k in keep}
+        out[rid].update({f"{role}_seconds": (roles or {}).get(rid, {}).get(role, 0.0) for role in ROLES})
+        out[rid]["ball_distance"] = (ball_distance or {}).get(rid)
+    return out
 
 
 def write_referee_csv(stats, output_path, signals=None):
@@ -45,7 +56,7 @@ def write_referee_csv(stats, output_path, signals=None):
         for rid, s in sorted(stats.items()):
             row = dict(s, max_speed_kmh=s["max_speed"] * 3.6)
             counts = (signals or {}).get(rid, {})
-            writer.writerow([f"R{rid}"] + [round(row[c], 2) for c in COLUMNS] + [counts.get(k, 0) for k in kinds])
+            writer.writerow([f"R{rid}"] + ["" if row[c] is None else round(row[c], 2) for c in COLUMNS] + [counts.get(k, 0) for k in kinds])
 
 
 def print_referee_stats(stats, min_seconds=1.0, signals=None):
@@ -54,10 +65,12 @@ def print_referee_stats(stats, min_seconds=1.0, signals=None):
     if not rows:
         return
     print(f"{'referee':>7} {'seen s':>6} {'dist m':>6} {'>5.5m/s':>7} {'sprints':>7} {'max km/h':>8} {'walk':>5} {'jog':>5} {'run':>5} "
-          f"{'signals':>7}")
+          f"{'to ball':>7} {'lead':>5} {'trail':>5} {'center':>6} {'signals':>7}")
     for rid, s in rows:
         timed = sum(s[f"{name}_seconds"] for name, _, _ in SPEED_ZONES)
         share = lambda name: f"{s[f'{name}_seconds'] / timed:.0%}" if timed else "-"
         n_signals = sum((signals or {}).get(rid, {}).values())
         print(f"{'R' + str(rid):>7} {s['seconds']:>6.1f} {s['distance']:>6.1f} {s['high_speed_distance']:>7.1f} {s['sprints']:>7d} "
-              f"{s['max_speed'] * 3.6:>8.1f} {share('walk'):>5} {share('jog'):>5} {share('run'):>5} {n_signals:>7d}")
+              f"{s['max_speed'] * 3.6:>8.1f} {share('walk'):>5} {share('jog'):>5} {share('run'):>5} "
+              f"{'-' if s.get('ball_distance') is None else format(s['ball_distance'], '.1f'):>7} "
+              f"{s.get('lead_seconds', 0):>5.1f} {s.get('trail_seconds', 0):>5.1f} {s.get('center_seconds', 0):>6.1f} {n_signals:>7d}")

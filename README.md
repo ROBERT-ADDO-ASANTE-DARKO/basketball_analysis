@@ -12,7 +12,7 @@
 - **Players by name:** jersey numbers are detected and read, matched to a team roster, and used to stitch broken tracks back into players. On 15 [SportsMOT](https://github.com/MCG-NJU/SportsMOT) clips with ground truth, this lifts IDF1 from 0.485 (the raw tracker) to 0.827.
 - **Basketball events:** passes, turnovers and steals, 2- and 3-point shots, makes, rebounds and assists. Off-ball, it finds basket, backdoor, flash, V- and L-cuts, give-and-goes, curls, flares, UCLA cuts, and pick-and-roll or pick-and-pop.
 - **Checked against the broadcast:** makes are confirmed against the score graphic, and a pose model checks the shooter at the release and labels each shot contested or open.
-- **Referees too:** each referee's distance and speed, and their three-point signals read from pose. A referee signalling a three settles a shot taken on the line.
+- **Referees too:** each referee's distance and speed, position (lead, trail, center) and coverage of each shot and steal, and their three-point signals read from pose. A referee signalling a three settles a shot taken on the line.
 - **Tested on real footage:** NBA, NCAA men's and women's, FIBA and Women's World Cup broadcasts. Every event was checked frame by frame, and the fixes are written up in [docs/](docs/).
 
 ## Core features
@@ -115,9 +115,9 @@ For each input video, in `output_videos/`:
 
 | File | Contents |
 |---|---|
-| `<clip>_output.avi` | The video with overlays: players labelled by jersey number and name (or `P7` when unread) with speed and distance covered, referees (with their skeleton and "3PT ATTEMPT" or "3PT GOOD" while they signal), the ball and its holder, passes and shots as arcs, the shooter's skeleton around each shot (and the defender who contested it), off-ball cuts, screens and picks, a line from the ball handler to the nearest defender, a minimap, a possession bar and a live stats panel |
+| `<clip>_output.avi` | The video with overlays: players labelled by jersey number and name (or `P7` when unread) with speed and distance covered, referees with their position ("R1 LEAD") and, while they signal, their skeleton and "3PT ATTEMPT" or "3PT GOOD", the ball and its holder, passes and shots as arcs, the shooter's skeleton around each shot (and the defender who contested it), off-ball cuts, screens and picks, a line from the ball handler to the nearest defender, a minimap, a possession bar and a live stats panel |
 | `<clip>_output_stats.csv` | One row per player: time on screen, distance (with and without the ball), sprints, top speed, time by speed and court zone, touches, passes, turnovers, steals, shots, makes, points, threes, rebounds, assists, off-ball cuts (flash cuts and give-and-goes counted too), off-ball screens and picks set and used, contested and open shots, and pressure while on the ball |
-| `<clip>_output_referees.csv` | One row per referee: time in view, distance, top speed, sprints, time by speed and court zone, and three-point signals |
+| `<clip>_output_referees.csv` | One row per referee: time in view, distance, top speed, sprints, time by speed and court zone, time as lead, trail and center, mean distance to the ball, and three-point signals |
 | `<clip>_output_shot_chart.png` | Every shot at the shooter's position, made or missed, by team |
 | `<clip>_output_heatmaps.png` | Where each team's players spent their time |
 
@@ -178,7 +178,7 @@ The training notebooks in `training/` run on GPUs through [Modal](https://modal.
 - **Scrambles under the basket.** In a crowd, the ball can sit in a defender's box, and the tracker can lose the shooter among defenders. The score graphic fixes makes and the scoring team, but the shooter may be unknown (`?`) or a guess.
 - **Makes at the very end of a clip** can't be checked against the score graphic, which may not show them yet.
 - **Ball height is unknown.** With one camera, a lob and a bounce pass look alike, and out-of-bounds passes aren't detected.
-- **Referees:** fouls aren't detected (none is called in view in our videos), a referee who leaves the view for long comes back under a new ID, and top speeds at the image edges can run high ([referees.md](docs/referees.md)).
+- **Referees:** fouls aren't detected (none is called in view in our videos), a referee who leaves the view for long comes back under a new ID, top speeds at the image edges can run high, and trail versus center is a guess when the two stand at similar depths ([referees.md](docs/referees.md)).
 - **Thresholds for cuts, screens and picks were set by eye** on these clips, with no ground truth to measure them against.
 
 ## Project layout
@@ -190,7 +190,7 @@ court_keypoints/      court landmarks, homographies, off-court filtering, court 
 team_assigner/        team colours
 jersey_numbers/       number detection, PARSeq reading, rosters, player identity
 ball_possession/      ball holder per frame
-events/               passes, turnovers, shots, rebounds, assists, score graphic, pose, referee signals, cuts, screens, picks
+events/               passes, turnovers, shots, rebounds, assists, score graphic, pose, referee signals and coverage, cuts, screens, picks
 speed_and_distance/   smoothed court positions, speed and distance
 stats/                player, team and referee stats, team metrics, CSV, heatmaps, shot chart, combining shots
 drawers/              all video overlays and the minimap
