@@ -210,3 +210,7 @@ models/               the trained models
 ## Acknowledgements
 
 Screenshots are from broadcast footage, shown for illustration; the videos themselves aren't included. The 15 test clips and their ground truth come from [SportsMOT](https://github.com/MCG-NJU/SportsMOT) (Cui et al., ICCV 2023). Jersey numbers are read with [PARSeq](https://github.com/baudm/parseq) (Bautista and Atienza, ECCV 2022). The training datasets are listed under [Models and training](#models-and-training).
+
+## License
+
+The code is licensed under the [GNU Affero General Public License v3.0](LICENSE), the same license as [Ultralytics YOLO](https://github.com/ultralytics/ultralytics), which the pipeline is built on. The license covers the code only, not the broadcast footage in the screenshots or the datasets, which keep their own terms.
