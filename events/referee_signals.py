@@ -171,6 +171,27 @@ class RefereeSignals:
         others = [r for i, r in enumerate(runs) if i not in used and r["end"] - r["start"] >= self.other]
         return sorted(signals, key=lambda s: s["start"]), notes, others
 
+    def skeletons(self, signals, poses, referee_tracks, after_s=0.5):
+        """For the output video: per frame [(keypoints, confidences, "referee")], each signalling referee's
+        pose from the raise to after_s after it. Poses are taken every step frames; a frame between takes
+        the nearest one, moved with the referee's box."""
+        out = [[] for _ in referee_tracks]
+        after = int(round(after_s * self.fps))
+        for s in signals:
+            rid = s["referee"]
+            for f in range(s["start"], min(len(referee_tracks), s["end"] + after + 1)):
+                box = referee_tracks[f].get(rid)
+                if box is None:
+                    continue
+                for g in sorted(range(f - self.step + 1, f + self.step), key=lambda g: (abs(g - f), g)):
+                    pose = poses.get((g, rid))
+                    if pose is not None and rid in referee_tracks[g]:
+                        b0, b1 = referee_tracks[g][rid]["bbox"], box["bbox"]
+                        shift = np.array([(b1[0] + b1[2] - b0[0] - b0[2]) / 2, (b1[1] + b1[3] - b0[1] - b0[3]) / 2])
+                        out[f].append((pose[0] + shift, pose[1], "referee"))
+                        break
+        return out
+
 
 def signal_counts(signals):
     """{referee id: {kind: count}}."""

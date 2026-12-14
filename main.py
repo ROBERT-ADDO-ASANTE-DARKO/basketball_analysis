@@ -279,7 +279,9 @@ def main(input_video_path, output_video_path, start_s=0.0, duration_s=None, leag
     output_video_frames = player_tracks_drawer.draw(video_frames, player_tracks, player_assignment, labels)
     output_video_frames = referee_tracks_drawer.draw(output_video_frames, referee_tracks, signals, fps)
     output_video_frames = SpeedAndDistanceDrawer().draw(output_video_frames, player_tracks, speed_and_distance)
-    output_video_frames = PoseDrawer().draw(output_video_frames, shot_pose.skeletons)   # shooter and contesting defender
+    # Skeletons: the shooter and contesting defender around each shot, and each referee while signalling
+    referee_skeletons = referee_signals.skeletons(signals, referee_poses, referee_tracks)
+    output_video_frames = PoseDrawer().draw(output_video_frames, [a + b for a, b in zip(shot_pose.skeletons, referee_skeletons)])
 
     # Minimap in this court's own colors, sampled from the video (players and referees masked out)
     occluders = [[p["bbox"] for p in players.values()] + [r["bbox"] for r in refs.values()]

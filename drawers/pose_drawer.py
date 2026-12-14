@@ -2,12 +2,13 @@ import cv2
 
 # COCO keypoints: arms, shoulders, torso and legs (the face is left out)
 EDGES = [(5, 7), (7, 9), (6, 8), (8, 10), (5, 6), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16)]
-COLORS = {"shooter": (0, 220, 255), "defender": (60, 60, 255)}   # BGR: amber shooter, red contesting defender
+COLORS = {"shooter": (0, 220, 255), "defender": (60, 60, 255),   # BGR: amber shooter, red contesting defender,
+          "referee": (0, 255, 255)}                                 # yellow referee signalling (as RefereeTracksDrawer)
 
 
 class PoseDrawer:
-    """Draws the skeletons from events/shot_pose.py: the shooter around the release, and the
-    defender who contested the shot."""
+    """Draws the skeletons from events/shot_pose.py (the shooter around the release, and the
+    defender who contested the shot) and events/referee_signals.py (a referee signalling)."""
 
     def __init__(self, conf=0.3):
         self.conf = conf

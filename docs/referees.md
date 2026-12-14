@@ -8,7 +8,7 @@ Referees are detected by `models/model.pt` (its Ref class), tracked, dropped whe
    distance, top speed, sprints, and time by speed and court zone. They're printed after the player
    table and written to `<clip>_output_referees.csv`, with the referee's signals counted.
 2. **Signals from pose** (`events/referee_signals.py`): the three-point attempt and the made three,
-   shown above the referee in the video ("3PT ATTEMPT", "3PT GOOD"). A three-point signal makes a 2
+   shown in the video by the referee's skeleton and a tag above them ("3PT ATTEMPT", "3PT GOOD"). A three-point signal makes a 2
    near the line a three.
 
 ## Referee stats

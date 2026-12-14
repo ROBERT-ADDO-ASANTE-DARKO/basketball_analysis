@@ -42,6 +42,12 @@
 <td><b>Off-ball cuts and screens.</b> The cutter's run is drawn on the floor with a pulsing ring at his feet and a named tag. Screens, the curls and flares off them, and pick-and-roll are found the same way.</td>
 <td><b>Shot chart.</b> Every shot at the shooter's position, made or missed, with the shooter and any assist.</td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/images/referee_signals.jpg" alt="Left: a referee's skeleton with one arm up as Sue Bird shoots a three, tagged 3PT ATTEMPT. Right: a referee's skeleton with both arms up after a made three, tagged 3PT GOOD"></td>
+</tr>
+<tr>
+<td colspan="2"><b>Referees' signals.</b> Pose reads each referee's arms: one arm up as a long shot goes up is the three-point attempt signal, and arms up after the make is the made three. A signal settles 2 or 3 points for a shot taken on the line. Each referee's distance and speed are tracked too.</td>
+</tr>
 </table>
 
 <img src="docs/images/heatmaps.png" alt="Heatmaps of where each team's players spent their time">
@@ -109,7 +115,7 @@ For each input video, in `output_videos/`:
 
 | File | Contents |
 |---|---|
-| `<clip>_output.avi` | The video with overlays: players labelled by jersey number and name (or `P7` when unread) with speed and distance covered, referees (with "3PT ATTEMPT" or "3PT GOOD" while they signal), the ball and its holder, passes and shots as arcs, the shooter's skeleton around each shot (and the defender who contested it), off-ball cuts, screens and picks, a line from the ball handler to the nearest defender, a minimap, a possession bar and a live stats panel |
+| `<clip>_output.avi` | The video with overlays: players labelled by jersey number and name (or `P7` when unread) with speed and distance covered, referees (with their skeleton and "3PT ATTEMPT" or "3PT GOOD" while they signal), the ball and its holder, passes and shots as arcs, the shooter's skeleton around each shot (and the defender who contested it), off-ball cuts, screens and picks, a line from the ball handler to the nearest defender, a minimap, a possession bar and a live stats panel |
 | `<clip>_output_stats.csv` | One row per player: time on screen, distance (with and without the ball), sprints, top speed, time by speed and court zone, touches, passes, turnovers, steals, shots, makes, points, threes, rebounds, assists, off-ball cuts (flash cuts and give-and-goes counted too), off-ball screens and picks set and used, contested and open shots, and pressure while on the ball |
 | `<clip>_output_referees.csv` | One row per referee: time in view, distance, top speed, sprints, time by speed and court zone, and three-point signals |
 | `<clip>_output_shot_chart.png` | Every shot at the shooter's position, made or missed, by team |
