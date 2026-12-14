@@ -48,6 +48,12 @@
 <tr>
 <td colspan="2"><b>Referees' signals.</b> Pose reads each referee's arms: one arm up as a long shot goes up is the three-point attempt signal, and arms up after the make is the made three. A signal settles 2 or 3 points for a shot taken on the line. Each referee's distance and speed are tracked too.</td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/images/referee_positions.jpg" alt="Three referees labelled R1 TRAIL on the far sideline near half court, R3 LEAD on the end line and R2 CENTER on the near sideline"></td>
+</tr>
+<tr>
+<td colspan="2"><b>Referees' positions.</b> Each referee is labelled lead (on the end line), trail (deep on one sideline) or center (on the other sideline) from where they stand on the court. Each shot and steal records the nearest referee, their distance and whether their view was open.</td>
+</tr>
 </table>
 
 <img src="docs/images/heatmaps.png" alt="Heatmaps of where each team's players spent their time">

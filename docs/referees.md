@@ -87,6 +87,8 @@ referees point while play goes on.
 
 ## Positions and coverage
 
+![Three referees labelled R1 TRAIL, R3 LEAD and R2 CENTER in NCAA c001 at 15.2 s](images/referee_positions.jpg)
+
 **Positions.** In three-person mechanics, with the ball in a team's front court:
 - the **lead** stands on the end line of the basket being attacked;
 - the **trail** stands deep on one sideline, toward half court;
